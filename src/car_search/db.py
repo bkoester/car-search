@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS listings (
     source TEXT,                   -- listing site domain (carvana.com, ...)
     listing_url TEXT, photo_url TEXT,
     seller_type TEXT,              -- dealer | online
+    carfax_1_owner INTEGER,        -- dealer-advertised flags, as indexed by
+    carfax_clean_title INTEGER,    -- Marketcheck; NULL = not stated
+    dom INTEGER,                   -- days on market (dom_active)
     first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1
 );
@@ -54,6 +57,12 @@ CREATE TABLE IF NOT EXISTS ratings (
     epa_combined_mpg INTEGER, epa_type TEXT, epa_electric_range INTEGER,
     fetched_at TEXT NOT NULL,
     PRIMARY KEY (year, make, model, powertrain)
+);
+
+CREATE TABLE IF NOT EXISTS vin_history (
+    vin TEXT PRIMARY KEY,
+    fetched_at TEXT NOT NULL,
+    payload TEXT NOT NULL          -- deduped JSON timeline, see fetch.vin_history
 );
 
 CREATE TABLE IF NOT EXISTS api_calls (
@@ -87,6 +96,13 @@ def connect(path: str | None = None):
 def init(path: str | None = None):
     with connect(path) as conn:
         conn.executescript(SCHEMA)
+        # Additive migration for DBs created before a column existed — same
+        # pattern as the journal app. CREATE IF NOT EXISTS won't alter tables.
+        have = {r[1] for r in conn.execute("PRAGMA table_info(listings)")}
+        for col, typ in (("carfax_1_owner", "INTEGER"),
+                         ("carfax_clean_title", "INTEGER"), ("dom", "INTEGER")):
+            if col not in have:
+                conn.execute(f"ALTER TABLE listings ADD COLUMN {col} {typ}")
 
 
 def calls_this_month(conn) -> int:

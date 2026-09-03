@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type Listing, type Stats } from '$lib/api';
+  import { api, type HistoryStint, type Listing, type Stats } from '$lib/api';
   import StatCard from '$lib/components/StatCard.svelte';
 
   let stats = $state<Stats | null>(null);
@@ -24,6 +24,17 @@
   let view = $state<'table' | 'map'>('table');
   let expanded = $state<string | null>(null);
   let history = $state<Record<string, { seen_at: string; price: number }[]>>({});
+  let vinHist = $state<Record<string, HistoryStint[] | 'loading' | 'error'>>({});
+
+  async function loadVinHistory(vin: string, ev: Event) {
+    ev.stopPropagation();
+    vinHist[vin] = 'loading';
+    try {
+      vinHist[vin] = (await api.vinHistory(vin)).stints;
+    } catch {
+      vinHist[vin] = 'error';
+    }
+  }
   let refreshing = $state(false);
   let refreshNote = $state('');
 
@@ -206,6 +217,7 @@
           <th>ev rng</th>
           <th onclick={() => sortBy('stars')}>nhtsa</th>
           <th>recalls</th>
+          <th onclick={() => sortBy('dom')} title="days on market">dom</th>
           <th onclick={() => sortBy('distance_mi')}>dist</th>
           <th>dealer</th>
         </tr>
@@ -223,23 +235,51 @@
             <td>{l.epa_electric_range ? l.epa_electric_range + ' mi' : '—'}</td>
             <td class="stars">{l.nhtsa_overall ? '★'.repeat(Number(l.nhtsa_overall)) : '—'}</td>
             <td>{l.recalls ?? '—'}</td>
+            <td>{l.dom ?? '—'}</td>
             <td>{l.distance_mi != null ? Math.round(l.distance_mi) + ' mi' : '—'}</td>
             <td class="muted dealer">{l.dealer_name} · {l.dealer_city}</td>
           </tr>
           {#if expanded === l.vin}
             <tr class="detail">
-              <td colspan="12">
+              <td colspan="13">
                 <div class="detail-grid">
                   {#if l.photo_url}<img src={l.photo_url} alt="{l.year} {l.make} {l.model}" />{/if}
                   <div>
                     <p><b>{l.year} {l.make} {l.model} {l.trim ?? ''}</b> · {l.exterior_color ?? ''}</p>
-                    <p class="muted">VIN {l.vin} · listed on {l.source} · first seen {l.first_seen.slice(0, 10)}</p>
+                    <p class="muted">
+                      VIN {l.vin} · listed on {l.source} · first seen {l.first_seen.slice(0, 10)}
+                      {#if l.dom != null}· {l.dom} days on market{/if}
+                    </p>
+                    <p class="badges">
+                      {#if l.carfax_1_owner}<span class="badge good">✓ 1-owner (dealer-reported)</span>{/if}
+                      {#if l.carfax_clean_title}<span class="badge good">✓ clean title (dealer-reported)</span>{/if}
+                      {#if l.carfax_1_owner === 0 && l.carfax_clean_title === 0}<span class="badge dim">no carfax claims advertised</span>{/if}
+                    </p>
                     {#if history[l.vin]?.length > 1}
                       <p class="price-hist">price: {history[l.vin].map((h) => money(h.price)).join(' → ')}</p>
                     {/if}
                     {#if l.complaints != null}<p class="muted">NHTSA complaints (model yr): {l.complaints}</p>{/if}
                     {#if l.features.length}<p class="muted feats">{l.features.slice(0, 12).join(' · ')}</p>{/if}
                     {#if l.listing_url}<a href={l.listing_url} target="_blank" rel="noopener">open listing ↗</a>{/if}
+                    {#if !vinHist[l.vin]}
+                      <button class="btn hist-btn" onclick={(e) => loadVinHistory(l.vin, e)}>▸ market history (1 api call)</button>
+                    {:else if vinHist[l.vin] === 'loading'}
+                      <p class="muted">loading history…</p>
+                    {:else if vinHist[l.vin] === 'error'}
+                      <p class="error">history unavailable (budget cap or api error)</p>
+                    {:else}
+                      {@const stints = vinHist[l.vin] as HistoryStint[]}
+                      <div class="stints">
+                        <p class="muted">every prior listing of this VIN that marketcheck has indexed:</p>
+                        {#each stints as st}
+                          <p class="stint">
+                            <span class="muted">{st.first}{st.last !== st.first ? ' → ' + st.last : ''}</span>
+                            <span class="price">{money(st.price)}</span> ·
+                            {fmt(st.miles)} mi · {st.seller ?? '?'} ({st.city ?? ''} {st.state ?? ''})
+                          </p>
+                        {/each}
+                      </div>
+                    {/if}
                   </div>
                 </div>
               </td>
@@ -318,6 +358,13 @@
   .detail-grid p { margin: 2px 0; font-size: 12px; }
   .feats { max-width: 720px; }
   .price-hist { color: var(--amber); font-size: 12px; }
+  .badges { display: flex; gap: 8px; margin: 3px 0; }
+  .badge { font-size: 11px; padding: 1px 7px; border-radius: 3px; }
+  .badge.good { color: var(--green); border: 1px solid var(--green-dim); }
+  .badge.dim { color: var(--muted); border: 1px solid var(--border); }
+  .hist-btn { margin-top: 6px; font-size: 11px; padding: 3px 9px; }
+  .stints { margin-top: 6px; }
+  .stint { font-size: 12px; margin: 1px 0; }
   .map-el { height: 640px; border: 1px solid var(--border); border-radius: var(--radius); }
   :global(.osm-dark) { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.4); }
   .section { font-size: 14px; margin: 22px 0 8px; color: var(--green); }

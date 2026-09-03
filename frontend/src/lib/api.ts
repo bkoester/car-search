@@ -34,6 +34,20 @@ export interface Listing {
 	epa_combined_mpg: number | null;
 	epa_type: string | null;
 	epa_electric_range: number | null;
+	carfax_1_owner: number | null;
+	carfax_clean_title: number | null;
+	dom: number | null;
+}
+
+export interface HistoryStint {
+	first: string;
+	last: string;
+	price: number | null;
+	miles: number | null;
+	seller: string | null;
+	city: string | null;
+	state: string | null;
+	type: string | null;
 }
 
 export interface ModelStat {
@@ -67,6 +81,8 @@ async function get<T>(path: string): Promise<T> {
 export const api = {
 	stats: () => get<Stats>('/stats'),
 	listings: (qs: string) => get<{ count: number; listings: Listing[] }>(`/listings?${qs}`),
+	vinHistory: (vin: string) =>
+		get<{ vin: string; cached: boolean; stints: HistoryStint[] }>(`/vin-history/${vin}`),
 	history: (vin: string) => get<{ history: { seen_at: string; price: number }[] }>(`/history/${vin}`),
 	startRefresh: () => fetch(`${BASE}/refresh`, { method: 'POST' }).then((r) => r.json()),
 	refreshStatus: () =>

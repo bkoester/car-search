@@ -34,6 +34,11 @@ FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "build"
 
 app = FastAPI(title="Car Search")
 
+# Migrate/create the schema up front: the listings table gains columns over
+# time (carfax flags, dom) and the SELECT * + upsert paths both assume the
+# current shape. init() is additive-only and cheap, so run it every boot.
+csdb.init(DB_PATH)
+
 # --- Shared password gate (same password across the EC2 app suite) ---
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 _BASIC_USER = "ben"
@@ -71,7 +76,7 @@ def _connect() -> sqlite3.Connection:
 LISTING_SORTS = {
     "price": "price", "miles": "miles", "year": "year",
     "distance": "distance_mi", "first_seen": "first_seen",
-    "mpg": "epa_combined_mpg", "model": "make, model",
+    "mpg": "epa_combined_mpg", "model": "make, model", "dom": "dom",
 }
 
 
@@ -145,6 +150,21 @@ def stats() -> dict[str, Any]:
         "last_refresh": dict(last) if last else None,
         "api_calls_month": calls, "api_budget": fetch.MONTHLY_BUDGET,
     }
+
+
+@app.get("/api/vin-history/{vin}")
+def vin_history(vin: str) -> dict[str, Any]:
+    """Marketcheck listing history for one VIN (market-side Carfax). Costs one
+    budget call on cache miss; the ledger and the 450/mo cap apply, so a
+    budget-exhausted month returns 503 rather than silently overspending."""
+    if not vin.isalnum() or len(vin) > 20:
+        return {"error": "bad vin"}
+    csdb.init(DB_PATH)
+    try:
+        with csdb.connect(DB_PATH) as conn:
+            return fetch.vin_history(conn, vin)
+    except fetch.BudgetExceeded as e:
+        return Response(status_code=503, content=str(e))  # type: ignore[return-value]
 
 
 @app.get("/api/history/{vin}")

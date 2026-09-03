@@ -31,6 +31,7 @@ import urllib.request
 from . import db
 
 API_BASE = "https://mc-api.marketcheck.com/v2/search/car/active"
+API_HISTORY = "https://mc-api.marketcheck.com/v2/history/car/{vin}"
 HOME_ZIP = os.environ.get("CAR_SEARCH_ZIP", "48109")   # U-M central campus; set your own
 RADIUS_MI = int(os.environ.get("CAR_SEARCH_RADIUS", "100"))
 MONTHLY_BUDGET = int(os.environ.get("CAR_SEARCH_BUDGET", "450"))  # of 500
@@ -60,14 +61,15 @@ def _key() -> str:
     return k
 
 
-def _get(conn, params: dict) -> dict:
+def _get(conn, params: dict, base: str = API_BASE) -> dict:
     """One budget-tracked API call."""
     if db.calls_this_month(conn) >= MONTHLY_BUDGET:
         raise BudgetExceeded(
             f"monthly Marketcheck budget ({MONTHLY_BUDGET}) reached — refresh skipped")
     q = dict(params)
+    tag = q.pop("_tag", "search")
     q["api_key"] = _key()
-    url = API_BASE + "?" + urllib.parse.urlencode(q)
+    url = base + "?" + urllib.parse.urlencode(q)
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     ok = 0
     try:
@@ -78,7 +80,7 @@ def _get(conn, params: dict) -> dict:
         return data
     finally:
         conn.execute("INSERT INTO api_calls VALUES (?,?,?)",
-                     (now, params.get("_tag", "search"), ok))
+                     (now, tag, ok))
         conn.commit()
 
 
@@ -130,7 +132,15 @@ def _norm(l: dict) -> dict | None:
         "source": l.get("source"),
         "listing_url": l.get("vdp_url"),
         "photo_url": photos[0] if photos else None,
+        "carfax_1_owner": _flag(l.get("carfax_1_owner")),
+        "carfax_clean_title": _flag(l.get("carfax_clean_title")),
+        "dom": l.get("dom_active") or l.get("dom"),
     }
+
+
+def _flag(v):
+    """True/False -> 1/0, anything else (absent, None) -> NULL."""
+    return None if v is None else int(bool(v))
 
 
 def _upsert(conn, row: dict, seller_type: str, now: str) -> tuple[bool, bool]:
@@ -141,10 +151,11 @@ def _upsert(conn, row: dict, seller_type: str, now: str) -> tuple[bool, bool]:
         conn.execute("""INSERT INTO listings (vin,year,make,model,trim,powertrain,body_type,
             price,miles,exterior_color,features,dealer_name,dealer_city,dealer_state,
             latitude,longitude,distance_mi,source,listing_url,photo_url,seller_type,
-            first_seen,last_seen,active)
+            carfax_1_owner,carfax_clean_title,dom,first_seen,last_seen,active)
             VALUES (:vin,:year,:make,:model,:trim,:powertrain,:body_type,:price,:miles,
             :exterior_color,:features,:dealer_name,:dealer_city,:dealer_state,:latitude,
-            :longitude,:distance_mi,:source,:listing_url,:photo_url,:seller_type,:now,:now,1)""",
+            :longitude,:distance_mi,:source,:listing_url,:photo_url,:seller_type,
+            :carfax_1_owner,:carfax_clean_title,:dom,:now,:now,1)""",
             dict(row, seller_type=seller_type, now=now))
         conn.execute("INSERT OR IGNORE INTO price_history VALUES (?,?,?)",
                      (row["vin"], now, row["price"]))
@@ -158,6 +169,9 @@ def _upsert(conn, row: dict, seller_type: str, now: str) -> tuple[bool, bool]:
         latitude=:latitude, longitude=:longitude, distance_mi=:distance_mi,
         source=:source, listing_url=:listing_url,
         photo_url=COALESCE(:photo_url, photo_url),
+        carfax_1_owner=COALESCE(:carfax_1_owner, carfax_1_owner),
+        carfax_clean_title=COALESCE(:carfax_clean_title, carfax_clean_title),
+        dom=COALESCE(:dom, dom),
         seller_type=:seller_type, last_seen=:now, active=1 WHERE vin=:vin""",
         dict(row, seller_type=seller_type, now=now))
     return False, dropped
@@ -207,3 +221,51 @@ def refresh(conn) -> dict:
                   len(seen_vins), new_n, drop_n, calls, "; ".join(errors) or None))
     return {"seen": len(seen_vins), "new": new_n, "price_drops": drop_n,
             "calls": calls, "errors": errors}
+
+
+HISTORY_CACHE_DAYS = 7
+
+
+def vin_history(conn, vin: str) -> dict:
+    """Marketcheck listing history for one VIN — the closest legitimate thing
+    to a market-side Carfax: every time this car was listed anywhere Marketcheck
+    indexes, with price, miles, dealer and dates. Costs 1 budget call on a
+    cache miss; cached for HISTORY_CACHE_DAYS (a listed car gains history
+    slowly, and the active listing's own price moves are tracked separately in
+    price_history).
+
+    The raw feed repeats near-identical records every scrape, so consecutive
+    records with the same (price, miles, seller) are collapsed into one stint
+    with a first/last date.
+    """
+    row = conn.execute(
+        "SELECT payload, fetched_at FROM vin_history WHERE vin=?", (vin,)).fetchone()
+    if row:
+        age = (datetime.datetime.now(datetime.timezone.utc)
+               - datetime.datetime.fromisoformat(row["fetched_at"])).days
+        if age < HISTORY_CACHE_DAYS:
+            return {"vin": vin, "cached": True, "stints": json.loads(row["payload"])}
+
+    raw = _get(conn, {"_tag": "history"}, base=API_HISTORY.format(vin=vin))
+    records = raw if isinstance(raw, list) else raw.get("listings", []) or []
+    records.sort(key=lambda r: r.get("last_seen_at") or 0)
+    stints, prev_key = [], None
+    for r in records:
+        key = (r.get("price"), r.get("miles"),
+               (r.get("seller_name") or "").lower())
+        date = (r.get("last_seen_at_date") or "")[:10]
+        if key == prev_key and stints:
+            stints[-1]["last"] = date or stints[-1]["last"]
+            continue
+        prev_key = key
+        stints.append({
+            "first": date, "last": date,
+            "price": r.get("price"), "miles": r.get("miles"),
+            "seller": r.get("seller_name"),
+            "city": r.get("city"), "state": r.get("state"),
+            "type": r.get("inventory_type"),
+        })
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    conn.execute("INSERT OR REPLACE INTO vin_history VALUES (?,?,?)",
+                 (vin, now, json.dumps(stints)))
+    return {"vin": vin, "cached": False, "stints": stints}
