@@ -68,7 +68,10 @@ CREATE TABLE IF NOT EXISTS vin_history (
 CREATE TABLE IF NOT EXISTS vinaudit_reports (
     vin TEXT PRIMARY KEY,
     fetched_at TEXT NOT NULL,
-    payload TEXT NOT NULL          -- normalized report, see vinaudit._normalize
+    payload TEXT NOT NULL,         -- normalized report, see vinaudit._normalize
+    raw TEXT                       -- verbatim API response; the lossless archive.
+                                   -- Each lookup costs real money, so keep what
+                                   -- was bought even if _normalize drops a field.
 );
 
 CREATE TABLE IF NOT EXISTS api_calls (
@@ -109,6 +112,9 @@ def init(path: str | None = None):
                          ("carfax_clean_title", "INTEGER"), ("dom", "INTEGER")):
             if col not in have:
                 conn.execute(f"ALTER TABLE listings ADD COLUMN {col} {typ}")
+        va_have = {r[1] for r in conn.execute("PRAGMA table_info(vinaudit_reports)")}
+        if "raw" not in va_have:
+            conn.execute("ALTER TABLE vinaudit_reports ADD COLUMN raw TEXT")
 
 
 def calls_this_month(conn) -> int:

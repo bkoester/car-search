@@ -6,7 +6,9 @@ records, theft records, and reported accidents.
 Economics drive the shape of this module. The trial is 10 free queries and the
 paid tier is $100/month + $1/query, so lookups are precious:
   - every successful pull is cached in vinaudit_reports FOREVER (a title
-    history only ever gains records; delete the row by hand to force a refetch)
+    history only ever gains records; delete the row by hand to force a refetch),
+    and the verbatim API response is archived in the `raw` column so a
+    normalization bug can never lose data that was paid for
   - a strict budget (VINAUDIT_BUDGET, default 10 = the trial cap) counts every
     billable call through the shared api_calls ledger, endpoint='vinaudit'
   - VINAUDIT_MODE=test adds mode=test for unbilled development calls, which are
@@ -140,6 +142,6 @@ def title_check(conn, vin: str) -> dict:
         raise RuntimeError(f"VinAudit error: {str(rep.get('error') or rep.get('errors'))[:200]}")
     norm = _normalize(rep)
     if not test_mode:  # canned test payloads must not poison the real cache
-        conn.execute("INSERT OR REPLACE INTO vinaudit_reports VALUES (?,?,?)",
-                     (vin, now, json.dumps(norm)))
+        conn.execute("INSERT OR REPLACE INTO vinaudit_reports (vin, fetched_at, payload, raw) "
+                     "VALUES (?,?,?,?)", (vin, now, json.dumps(norm), json.dumps(rep)))
     return {"vin": vin, "cached": False, "fetched_at": now, "test_mode": test_mode, **norm}
