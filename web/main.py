@@ -12,7 +12,6 @@ Run locally:
 """
 from __future__ import annotations
 
-import base64
 import datetime
 import json
 import os
@@ -22,7 +21,7 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, Query
 from pydantic import BaseModel
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -40,30 +39,23 @@ app = FastAPI(title="Car Search")
 # current shape. init() is additive-only and cheap, so run it every boot.
 csdb.init(DB_PATH)
 
-# --- Shared password gate (same password across the EC2 app suite) ---
-APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
-_BASIC_USER = "ben"
-
-
-@app.middleware("http")
-async def _require_shared_password(request: Request, call_next):
-    if not APP_PASSWORD or request.url.path == "/healthz":
-        return await call_next(request)
-    auth = request.headers.get("authorization", "")
-    user = pw = ""
-    if auth.startswith("Basic "):
-        try:
-            user, _, pw = base64.b64decode(auth[6:]).decode().partition(":")
-        except Exception:
-            pass
-    if secrets.compare_digest(user, _BASIC_USER) and secrets.compare_digest(pw, APP_PASSWORD):
-        return await call_next(request)
-    return Response(status_code=401,
-                    headers={"WWW-Authenticate": 'Basic realm="car-search"'})
+# --- Access control ---------------------------------------------------------
+# Page auth is Cloudflare Access, enforced at the edge on cars.benkoester.com
+# (verified covering /, /api/* and /healthz). There is deliberately no in-app
+# basic-auth gate: the origin isn't publicly reachable anyway — the container
+# binds 127.0.0.1:8083 on the host and cloudflared reaches it over the docker
+# network — so the only route in is through Access.
+#
+# APP_PASSWORD survives for ONE job: confirming a refresh. It no longer gates
+# page access. Being past Access proves who you are, not that you meant to
+# spend ~15 Marketcheck calls, so that action still asks for a typed password.
+REFRESH_PASSWORD = os.environ.get("APP_PASSWORD", "")
 
 
 @app.get("/healthz")
 def healthz() -> dict:
+    # The container HEALTHCHECK hits this on localhost inside the container, so
+    # it never traverses Cloudflare — Access gating it externally is harmless.
     return {"ok": True}
 
 
@@ -222,10 +214,15 @@ class RefreshBody(BaseModel):
 @app.post("/api/refresh")
 def start_refresh(body: RefreshBody) -> Any:
     # Deliberate friction: a refresh spends ~13-16 of the month's Marketcheck
-    # calls, so beyond the suite-wide basic auth (which the browser replays
-    # silently) this asks Ben to TYPE the shared password again. Wrong or empty
-    # => 403 and nothing spent. Skipped only in local dev (no APP_PASSWORD).
-    if APP_PASSWORD and not secrets.compare_digest(body.password, APP_PASSWORD):
+    # calls, so it asks Ben to TYPE the password even though Access already let
+    # him through. Fails CLOSED — if no password is configured the endpoint
+    # refuses rather than becoming a one-click spend, so clearing APP_PASSWORD
+    # from SSM can't silently remove the guard. The scheduled refresh is
+    # unaffected: the timer runs the CLI directly, not this endpoint.
+    if not REFRESH_PASSWORD:
+        return Response(status_code=503,
+                        content="no refresh password configured — refresh disabled")
+    if not secrets.compare_digest(body.password, REFRESH_PASSWORD):
         return Response(status_code=403, content="password required to refresh")
     if _refresh_state["running"]:
         return {"started": False, "reason": "already running"}

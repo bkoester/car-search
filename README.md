@@ -50,6 +50,19 @@ MARKETCHECK_API_KEY=... CAR_SEARCH_DB=./dev.db PYTHONPATH=src \
 
 First data: `MARKETCHECK_API_KEY=... CAR_SEARCH_DB=./dev.db PYTHONPATH=src python -m car_search.cli refresh`
 
-Production is one container (`Dockerfile.web`) behind the shared basic-auth
-password; a host systemd timer runs the refresh every 2 days via
-`docker compose exec`. Deployed as `cars.benkoester.com` (see ec2-apps).
+Production is one container (`Dockerfile.web`); a host systemd timer runs the
+refresh every 2 days via `docker compose exec`. Deployed as
+`cars.benkoester.com` (see ec2-apps).
+
+## Auth
+
+Page access is **Cloudflare Access** at the edge — there is no in-app login.
+The origin is not publicly reachable on its own (the container binds
+`127.0.0.1:8083`; cloudflared reaches it over the docker network), so Access is
+the only way in.
+
+`APP_PASSWORD` is still provisioned, but now guards exactly one thing:
+confirming a refresh. Being past Access proves identity, not intent to spend
+~15 Marketcheck calls. That check **fails closed** — with no password
+configured the endpoint returns 503 rather than becoming one-click. The
+scheduled refresh is unaffected (the timer runs the CLI, not the endpoint).
