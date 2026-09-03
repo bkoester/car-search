@@ -243,9 +243,17 @@ def refresh_status() -> dict[str, Any]:
 if FRONTEND_DIR.exists():
     app.mount("/_app", StaticFiles(directory=FRONTEND_DIR / "_app"), name="assets")
 
+    # index.html must never be cached: it's the un-hashed entry point that names
+    # the current build's hashed bundles. Without this, browsers heuristically
+    # cache it and keep running the previous deploy's app — which is how a
+    # pre-password-gate refresh button survived in Ben's browser and performed
+    # a convincing fake refresh (the server 422'd it; the old UI said "done").
+    # The /_app bundles themselves are content-hashed, so they may cache freely.
+    _NO_CACHE = {"Cache-Control": "no-cache"}
+
     @app.get("/{path:path}")
     def spa(path: str):
         target = FRONTEND_DIR / path
         if path and target.is_file():
-            return FileResponse(target)
-        return FileResponse(FRONTEND_DIR / "index.html")
+            return FileResponse(target, headers=_NO_CACHE)
+        return FileResponse(FRONTEND_DIR / "index.html", headers=_NO_CACHE)
