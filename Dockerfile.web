@@ -1,0 +1,32 @@
+# Car-search: SvelteKit explorer served by FastAPI over the fetcher's SQLite DB.
+# Unlike big-ten-jobs there is no separate batch image — this container owns
+# both the web tier and the refresh (POST /api/refresh, or the host timer's
+# `docker compose exec car-search car-search refresh`). Build from repo root.
+
+# Stage 1: build the SvelteKit frontend
+FROM node:20-slim AS frontend-build
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+# Stage 2: Python web server
+FROM python:3.12-slim
+WORKDIR /app
+
+COPY pyproject.toml .
+COPY src/ src/
+COPY web/ web/
+RUN pip install --no-cache-dir -e ".[web]"
+
+COPY --from=frontend-build /frontend/build ./frontend/build
+
+ENV CAR_SEARCH_DB=/data/car_search.db
+
+RUN useradd --create-home --shell /usr/sbin/nologin appuser
+USER appuser
+
+EXPOSE 8080
+HEALTHCHECK CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz').status==200 else 1)" || exit 1
+CMD ["uvicorn", "web.main:app", "--host", "0.0.0.0", "--port", "8080"]

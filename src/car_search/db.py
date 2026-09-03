@@ -1,0 +1,95 @@
+"""SQLite schema and helpers for the car-search app.
+
+One row per VIN in `listings`; a listing that disappears from the feed is
+marked inactive rather than deleted, and every price change is appended to
+`price_history`. Ratings are cached per (year, make, model) — NHTSA and EPA
+data never changes for a model year, so those lookups happen once, ever.
+
+`api_calls` is the Marketcheck budget ledger: the free tier is 500 calls per
+month, so every request the fetcher makes is recorded and the web UI shows the
+month's spend. The fetcher refuses to start a refresh that would blow past the
+cap (see fetch.py MONTHLY_BUDGET).
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import contextmanager
+
+DB_PATH = os.environ.get("CAR_SEARCH_DB", "/data/car_search.db")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS listings (
+    vin TEXT PRIMARY KEY,
+    year INTEGER, make TEXT, model TEXT, trim TEXT,
+    powertrain TEXT,               -- HEV | PHEV
+    body_type TEXT,
+    price INTEGER, miles INTEGER,
+    exterior_color TEXT,
+    features TEXT,                 -- JSON array from build/options
+    dealer_name TEXT, dealer_city TEXT, dealer_state TEXT,
+    latitude REAL, longitude REAL,
+    distance_mi REAL,              -- from home zip; NULL for national/online
+    source TEXT,                   -- listing site domain (carvana.com, ...)
+    listing_url TEXT, photo_url TEXT,
+    seller_type TEXT,              -- dealer | online
+    first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_listings_model ON listings(make, model);
+CREATE INDEX IF NOT EXISTS idx_listings_active ON listings(active);
+
+CREATE TABLE IF NOT EXISTS price_history (
+    vin TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    price INTEGER,
+    PRIMARY KEY (vin, seen_at)
+);
+
+CREATE TABLE IF NOT EXISTS ratings (
+    year INTEGER NOT NULL, make TEXT NOT NULL, model TEXT NOT NULL,
+    powertrain TEXT NOT NULL DEFAULT '',
+    nhtsa_overall TEXT, nhtsa_front TEXT, nhtsa_side TEXT, nhtsa_rollover TEXT,
+    complaints INTEGER, recalls INTEGER,
+    epa_combined_mpg INTEGER, epa_type TEXT, epa_electric_range INTEGER,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (year, make, model, powertrain)
+);
+
+CREATE TABLE IF NOT EXISTS api_calls (
+    called_at TEXT NOT NULL,       -- UTC ISO timestamp
+    endpoint TEXT NOT NULL,
+    ok INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS refreshes (
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    listings_seen INTEGER, listings_new INTEGER,
+    price_drops INTEGER, calls_used INTEGER,
+    note TEXT
+);
+"""
+
+
+@contextmanager
+def connect(path: str | None = None):
+    conn = sqlite3.connect(path or DB_PATH, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def init(path: str | None = None):
+    with connect(path) as conn:
+        conn.executescript(SCHEMA)
+
+
+def calls_this_month(conn) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM api_calls WHERE called_at >= strftime('%Y-%m-01', 'now')"
+    ).fetchone()[0]

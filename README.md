@@ -1,0 +1,44 @@
+# car-search
+
+Tracker for used hybrid (HEV) and plug-in hybrid (PHEV) sedan-class cars within
+100 miles of Ann Arbor. Pulls listings from the Marketcheck API, enriches each
+model-year with NHTSA safety ratings / complaint & recall counts and EPA fuel
+economy (MPG, electric range), and serves a sortable table + map in the shared
+terminal-data design.
+
+## Data sources
+
+| what | source | cost |
+|---|---|---|
+| Listings (price, miles, trim, dealer, photos, VIN) | Marketcheck `/v2/search/car/active` | free tier: 500 calls/mo, 100 mi radius |
+| Safety stars + complaints | NHTSA SafetyRatings API | free, keyless |
+| Recall counts | NHTSA recallsByVehicle | free, keyless |
+| MPG, hybrid type, EV range | fueleconomy.gov (EPA) | free, keyless |
+
+**Known gap:** Carvana's inventory is geolocated at their national hubs, and the
+Marketcheck free tier returns listing rows only for geo-constrained queries
+within 100 miles — so Carvana matches are countable but not retrievable without
+the $299/mo tier. Online-delivery retailers whose inventory *is* local
+(driveway.com, rightway.com, …) come through the normal sweep and are tagged
+`seller_type=online`. MHEV (48-volt mild hybrids) is deliberately excluded.
+
+## Budget
+
+Every Marketcheck call is recorded in the `api_calls` table; a refresh is ~16
+calls and refuses to start past `CAR_SEARCH_BUDGET` (default 450/mo of the
+500-call cap). The UI shows the month's spend.
+
+## Run locally
+
+```bash
+pip install -e ".[web]"
+cd frontend && npm ci && npm run build && cd ..
+MARKETCHECK_API_KEY=... CAR_SEARCH_DB=./dev.db PYTHONPATH=src \
+    uvicorn web.main:app --port 8012
+```
+
+First data: `MARKETCHECK_API_KEY=... CAR_SEARCH_DB=./dev.db PYTHONPATH=src python -m car_search.cli refresh`
+
+Production is one container (`Dockerfile.web`) behind the shared basic-auth
+password; a host systemd timer runs the refresh every 2 days via
+`docker compose exec`. Deployed as `cars.benkoester.com` (see ec2-apps).

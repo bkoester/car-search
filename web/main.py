@@ -1,0 +1,201 @@
+"""Web API + static host for the car-search explorer.
+
+Serves the built SvelteKit frontend and a JSON API over the fetcher's SQLite
+database. Mirrors the big-ten-jobs serve pattern (shared basic-auth password,
+/healthz, static fallback) with one difference: this app owns writes too — a
+POST /api/refresh runs the Marketcheck fetch in a background thread, guarded
+by the same monthly call budget the timer respects.
+
+Run locally:
+    CAR_SEARCH_DB=./dev.db MARKETCHECK_API_KEY=... \
+        PYTHONPATH=src uvicorn web.main:app --port 8012 --reload
+"""
+from __future__ import annotations
+
+import base64
+import datetime
+import json
+import os
+import secrets
+import sqlite3
+import threading
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from car_search import db as csdb
+from car_search import enrich, fetch
+
+DB_PATH = os.environ.get("CAR_SEARCH_DB", "/data/car_search.db")
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "build"
+
+app = FastAPI(title="Car Search")
+
+# --- Shared password gate (same password across the EC2 app suite) ---
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+_BASIC_USER = "ben"
+
+
+@app.middleware("http")
+async def _require_shared_password(request: Request, call_next):
+    if not APP_PASSWORD or request.url.path == "/healthz":
+        return await call_next(request)
+    auth = request.headers.get("authorization", "")
+    user = pw = ""
+    if auth.startswith("Basic "):
+        try:
+            user, _, pw = base64.b64decode(auth[6:]).decode().partition(":")
+        except Exception:
+            pass
+    if secrets.compare_digest(user, _BASIC_USER) and secrets.compare_digest(pw, APP_PASSWORD):
+        return await call_next(request)
+    return Response(status_code=401,
+                    headers={"WWW-Authenticate": 'Basic realm="car-search"'})
+
+
+@app.get("/healthz")
+def healthz() -> dict:
+    return {"ok": True}
+
+
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
+
+
+LISTING_SORTS = {
+    "price": "price", "miles": "miles", "year": "year",
+    "distance": "distance_mi", "first_seen": "first_seen",
+    "mpg": "epa_combined_mpg", "model": "make, model",
+}
+
+
+@app.get("/api/listings")
+def listings(
+    powertrain: Optional[str] = None,          # HEV | PHEV
+    model: Optional[str] = None,               # "Toyota Prius" make+model
+    year_min: int = Query(0), year_max: int = Query(9999),
+    price_min: int = Query(0), price_max: int = Query(10**7),
+    miles_max: int = Query(10**7),
+    distance_max: float = Query(1e6),
+    include_inactive: bool = Query(False),
+    sort: str = Query("price"), order: str = Query("asc"),
+) -> dict[str, Any]:
+    sort_sql = LISTING_SORTS.get(sort, "price")
+    order_sql = "DESC" if order == "desc" else "ASC"
+    where, args = ["1=1"], []
+    if not include_inactive:
+        where.append("l.active=1")
+    if powertrain in ("HEV", "PHEV"):
+        where.append("l.powertrain=?"); args.append(powertrain)
+    if model:
+        where.append("(l.make || ' ' || l.model)=?"); args.append(model)
+    where.append("COALESCE(l.year,0) BETWEEN ? AND ?"); args += [year_min, year_max]
+    where.append("COALESCE(l.price,0) BETWEEN ? AND ?"); args += [price_min, price_max]
+    where.append("COALESCE(l.miles,0) <= ?"); args.append(miles_max)
+    where.append("COALESCE(l.distance_mi,0) <= ?"); args.append(distance_max)
+    sql = f"""
+        SELECT l.*, r.nhtsa_overall, r.complaints, r.recalls,
+               r.epa_combined_mpg, r.epa_type, r.epa_electric_range
+        FROM listings l
+        LEFT JOIN ratings r ON r.year=l.year AND r.make=l.make AND r.model=l.model
+             AND r.powertrain = COALESCE(l.powertrain,'')
+        WHERE {' AND '.join(where)}
+        ORDER BY {sort_sql} {order_sql} NULLS LAST
+        LIMIT 1500"""
+    with _connect() as conn:
+        rows = [dict(r) for r in conn.execute(sql, args)]
+    for r in rows:
+        r["features"] = json.loads(r["features"]) if r.get("features") else []
+    return {"count": len(rows), "listings": rows}
+
+
+@app.get("/api/stats")
+def stats() -> dict[str, Any]:
+    with _connect() as conn:
+        totals = conn.execute("""
+            SELECT COUNT(*) n, SUM(powertrain='PHEV') phev, SUM(powertrain='HEV') hev
+            FROM listings WHERE active=1""").fetchone()
+        models = [dict(r) for r in conn.execute("""
+            SELECT make || ' ' || model AS model, powertrain, COUNT(*) n,
+                   MIN(price) min_price, CAST(AVG(price) AS INT) avg_price,
+                   MAX(price) max_price, CAST(AVG(miles) AS INT) avg_miles
+            FROM listings WHERE active=1 AND price > 0
+            GROUP BY 1, 2 ORDER BY n DESC""")]
+        last = conn.execute(
+            "SELECT * FROM refreshes ORDER BY started_at DESC LIMIT 1").fetchone()
+        calls = csdb.calls_this_month(conn)
+        new_7d = conn.execute("""
+            SELECT COUNT(*) FROM listings WHERE active=1
+              AND first_seen >= datetime('now', '-7 days')""").fetchone()[0]
+        drops_7d = conn.execute("""
+            SELECT COUNT(DISTINCT vin) FROM price_history
+            WHERE seen_at >= datetime('now', '-7 days')
+              AND vin IN (SELECT vin FROM price_history GROUP BY vin HAVING COUNT(*)>1)
+        """).fetchone()[0]
+    return {
+        "active": totals["n"], "hev": totals["hev"], "phev": totals["phev"],
+        "new_7d": new_7d, "price_changes_7d": drops_7d,
+        "models": models,
+        "last_refresh": dict(last) if last else None,
+        "api_calls_month": calls, "api_budget": fetch.MONTHLY_BUDGET,
+    }
+
+
+@app.get("/api/history/{vin}")
+def history(vin: str) -> dict[str, Any]:
+    with _connect() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT seen_at, price FROM price_history WHERE vin=? ORDER BY seen_at", (vin,))]
+    return {"vin": vin, "history": rows}
+
+
+# --- Manual refresh -------------------------------------------------------
+# One at a time; state is in-process (single container, single worker).
+_refresh_state = {"running": False, "last_result": None, "last_error": None}
+
+
+def _run_refresh():
+    try:
+        csdb.init(DB_PATH)
+        with csdb.connect(DB_PATH) as conn:
+            stats = fetch.refresh(conn)
+            enrich.enrich_missing(conn)
+        _refresh_state["last_result"] = {
+            **stats, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+        _refresh_state["last_error"] = None
+    except Exception as e:
+        _refresh_state["last_error"] = f"{type(e).__name__}: {e}"
+    finally:
+        _refresh_state["running"] = False
+
+
+@app.post("/api/refresh")
+def start_refresh() -> dict[str, Any]:
+    if _refresh_state["running"]:
+        return {"started": False, "reason": "already running"}
+    _refresh_state["running"] = True
+    threading.Thread(target=_run_refresh, daemon=True).start()
+    return {"started": True}
+
+
+@app.get("/api/refresh")
+def refresh_status() -> dict[str, Any]:
+    return _refresh_state
+
+
+# --- Static frontend (built SvelteKit app) --------------------------------
+if FRONTEND_DIR.exists():
+    app.mount("/_app", StaticFiles(directory=FRONTEND_DIR / "_app"), name="assets")
+
+    @app.get("/{path:path}")
+    def spa(path: str):
+        target = FRONTEND_DIR / path
+        if path and target.is_file():
+            return FileResponse(target)
+        return FileResponse(FRONTEND_DIR / "index.html")
