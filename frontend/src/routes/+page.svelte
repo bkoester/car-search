@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type HistoryStint, type Listing, type Stats } from '$lib/api';
+  import { api, type HistoryStint, type Listing, type Stats, type TitleReport } from '$lib/api';
   import StatCard from '$lib/components/StatCard.svelte';
 
   let stats = $state<Stats | null>(null);
@@ -25,6 +25,18 @@
   let expanded = $state<string | null>(null);
   let history = $state<Record<string, { seen_at: string; price: number }[]>>({});
   let vinHist = $state<Record<string, HistoryStint[] | 'loading' | 'error'>>({});
+  let titleRep = $state<Record<string, TitleReport | 'loading' | 'error' | 'budget' | 'not-configured'>>({});
+
+  async function loadTitleCheck(vin: string, ev: Event) {
+    ev.stopPropagation();
+    titleRep[vin] = 'loading';
+    try {
+      titleRep[vin] = await api.titleCheck(vin);
+    } catch (e) {
+      const m = (e as Error).message;
+      titleRep[vin] = m === 'not-configured' || m === 'budget' ? (m as 'budget') : 'error';
+    }
+  }
 
   async function loadVinHistory(vin: string, ev: Event) {
     ev.stopPropagation();
@@ -261,6 +273,37 @@
                     {#if l.complaints != null}<p class="muted">NHTSA complaints (model yr): {l.complaints}</p>{/if}
                     {#if l.features.length}<p class="muted feats">{l.features.slice(0, 12).join(' · ')}</p>{/if}
                     {#if l.listing_url}<a href={l.listing_url} target="_blank" rel="noopener">open listing ↗</a>{/if}
+                    {#if stats?.vinaudit_configured}
+                      {#if !titleRep[l.vin]}
+                        <button class="btn hist-btn" onclick={(e) => loadTitleCheck(l.vin, e)}>
+                          ▸ nmvtis title check ({(stats?.vinaudit_budget ?? 10) - (stats?.vinaudit_used ?? 0)} lookups left)
+                        </button>
+                      {:else if titleRep[l.vin] === 'loading'}
+                        <p class="muted">pulling federal title history…</p>
+                      {:else if titleRep[l.vin] === 'budget'}
+                        <p class="error">vinaudit lookup budget exhausted</p>
+                      {:else if titleRep[l.vin] === 'not-configured' || titleRep[l.vin] === 'error'}
+                        <p class="error">title check unavailable</p>
+                      {:else}
+                        {@const rep = titleRep[l.vin] as TitleReport}
+                        <div class="title-rep">
+                          {#if rep.clean}
+                            <p class="badge good">✓ NMVTIS: no brands, junk/salvage, theft or accident records</p>
+                          {:else}
+                            <p class="badge bad">⚠ NMVTIS records found</p>
+                            {#each rep.flags as f}<p class="flag">· {f}</p>{/each}
+                          {/if}
+                          {#if rep.titles.length}
+                            <p class="muted">title records:
+                              {#each rep.titles as t}
+                                <span class="stint">{t.state} {String(t.date).slice(0, 10)} @ {t.meter?.toLocaleString?.() ?? t.meter} mi{t.current ? ' (current)' : ''} · </span>
+                              {/each}
+                            </p>
+                          {/if}
+                          <p class="muted">source: NMVTIS via VinAudit · {rep.cached ? 'cached' : 'fresh'} {rep.fetched_at.slice(0, 10)}</p>
+                        </div>
+                      {/if}
+                    {/if}
                     {#if !vinHist[l.vin]}
                       <button class="btn hist-btn" onclick={(e) => loadVinHistory(l.vin, e)}>▸ market history (1 api call)</button>
                     {:else if vinHist[l.vin] === 'loading'}
@@ -365,6 +408,9 @@
   .hist-btn { margin-top: 6px; font-size: 11px; padding: 3px 9px; }
   .stints { margin-top: 6px; }
   .stint { font-size: 12px; margin: 1px 0; }
+  .title-rep { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 6px; }
+  .badge.bad { color: var(--red); border: 1px solid var(--red); }
+  .flag { color: var(--red); font-size: 12px; margin: 2px 0 2px 8px; }
   .map-el { height: 640px; border: 1px solid var(--border); border-radius: var(--radius); }
   :global(.osm-dark) { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.4); }
   .section { font-size: 14px; margin: 22px 0 8px; color: var(--green); }

@@ -22,6 +22,17 @@ the $299/mo tier. Online-delivery retailers whose inventory *is* local
 (driveway.com, rightway.com, …) come through the normal sweep and are tagged
 `seller_type=online`. MHEV (48-volt mild hybrids) is deliberately excluded.
 
+## Title history (NMVTIS via VinAudit) — optional
+
+`/api/title-check/{vin}` pulls federal NMVTIS title data through VinAudit:
+state title records, brands (salvage/flood/fire/lemon/theft-recovery),
+junk/salvage/insurance total-loss, theft and accident records. Trial = 10 free
+lookups, then $100/mo + $1/query — so lookups are cached forever, capped by
+`VINAUDIT_BUDGET` (default 10, lifetime not monthly), and the UI shows the
+remaining count on the button. Without credentials the endpoint answers 501
+and the button is hidden. `VINAUDIT_MODE=test` makes unbilled dev calls that
+are never cached.
+
 ## Budget
 
 Every Marketcheck call is recorded in the `api_calls` table; a refresh is ~16

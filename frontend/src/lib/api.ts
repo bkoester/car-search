@@ -39,6 +39,20 @@ export interface Listing {
 	dom: number | null;
 }
 
+export interface TitleReport {
+	vin: string;
+	cached: boolean;
+	fetched_at: string;
+	clean: boolean;
+	flags: string[];
+	titles: Record<string, string | number | boolean>[];
+	accidents: Record<string, string>[];
+	thefts: Record<string, string>[];
+	jsi: Record<string, string>[];
+	salvage: Record<string, string>[];
+	report_id: string | null;
+}
+
 export interface HistoryStint {
 	first: string;
 	last: string;
@@ -61,6 +75,9 @@ export interface ModelStat {
 }
 
 export interface Stats {
+	vinaudit_used: number;
+	vinaudit_budget: number;
+	vinaudit_configured: boolean;
 	active: number;
 	hev: number;
 	phev: number;
@@ -81,6 +98,13 @@ async function get<T>(path: string): Promise<T> {
 export const api = {
 	stats: () => get<Stats>('/stats'),
 	listings: (qs: string) => get<{ count: number; listings: Listing[] }>(`/listings?${qs}`),
+	titleCheck: async (vin: string) => {
+		const r = await fetch(`/api/title-check/${vin}`);
+		if (r.status === 501) throw new Error('not-configured');
+		if (r.status === 503) throw new Error('budget');
+		if (!r.ok) throw new Error(`${r.status}`);
+		return r.json() as Promise<TitleReport>;
+	},
 	vinHistory: (vin: string) =>
 		get<{ vin: string; cached: boolean; stints: HistoryStint[] }>(`/vin-history/${vin}`),
 	history: (vin: string) => get<{ history: { seen_at: string; price: number }[] }>(`/history/${vin}`),

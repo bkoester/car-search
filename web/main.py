@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from car_search import db as csdb
-from car_search import enrich, fetch
+from car_search import enrich, fetch, vinaudit
 
 DB_PATH = os.environ.get("CAR_SEARCH_DB", "/data/car_search.db")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "build"
@@ -143,12 +143,16 @@ def stats() -> dict[str, Any]:
             WHERE seen_at >= datetime('now', '-7 days')
               AND vin IN (SELECT vin FROM price_history GROUP BY vin HAVING COUNT(*)>1)
         """).fetchone()[0]
+        va_used = vinaudit.calls_used(conn)
     return {
         "active": totals["n"], "hev": totals["hev"], "phev": totals["phev"],
         "new_7d": new_7d, "price_changes_7d": drops_7d,
         "models": models,
         "last_refresh": dict(last) if last else None,
         "api_calls_month": calls, "api_budget": fetch.MONTHLY_BUDGET,
+        "vinaudit_used": va_used,
+        "vinaudit_budget": int(os.environ.get("VINAUDIT_BUDGET", "10")),
+        "vinaudit_configured": bool(os.environ.get("VINAUDIT_KEY")),
     }
 
 
@@ -165,6 +169,21 @@ def vin_history(vin: str) -> dict[str, Any]:
             return fetch.vin_history(conn, vin)
     except fetch.BudgetExceeded as e:
         return Response(status_code=503, content=str(e))  # type: ignore[return-value]
+
+
+@app.get("/api/title-check/{vin}")
+def title_check(vin: str) -> Any:
+    """NMVTIS title history via VinAudit. Cached forever after one billable
+    lookup; 503 on budget exhaustion, 501 when credentials aren't provisioned."""
+    if not vin.isalnum() or len(vin) > 20:
+        return {"error": "bad vin"}
+    try:
+        with csdb.connect(DB_PATH) as conn:
+            return vinaudit.title_check(conn, vin)
+    except vinaudit.NotConfigured as e:
+        return Response(status_code=501, content=str(e))
+    except vinaudit.BudgetExceeded as e:
+        return Response(status_code=503, content=str(e))
 
 
 @app.get("/api/history/{vin}")

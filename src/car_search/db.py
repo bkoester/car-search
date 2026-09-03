@@ -65,6 +65,12 @@ CREATE TABLE IF NOT EXISTS vin_history (
     payload TEXT NOT NULL          -- deduped JSON timeline, see fetch.vin_history
 );
 
+CREATE TABLE IF NOT EXISTS vinaudit_reports (
+    vin TEXT PRIMARY KEY,
+    fetched_at TEXT NOT NULL,
+    payload TEXT NOT NULL          -- normalized report, see vinaudit._normalize
+);
+
 CREATE TABLE IF NOT EXISTS api_calls (
     called_at TEXT NOT NULL,       -- UTC ISO timestamp
     endpoint TEXT NOT NULL,
