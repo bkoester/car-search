@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, Query, Request
+from pydantic import BaseModel
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -214,8 +215,18 @@ def _run_refresh():
         _refresh_state["running"] = False
 
 
+class RefreshBody(BaseModel):
+    password: str = ""
+
+
 @app.post("/api/refresh")
-def start_refresh() -> dict[str, Any]:
+def start_refresh(body: RefreshBody) -> Any:
+    # Deliberate friction: a refresh spends ~13-16 of the month's Marketcheck
+    # calls, so beyond the suite-wide basic auth (which the browser replays
+    # silently) this asks Ben to TYPE the shared password again. Wrong or empty
+    # => 403 and nothing spent. Skipped only in local dev (no APP_PASSWORD).
+    if APP_PASSWORD and not secrets.compare_digest(body.password, APP_PASSWORD):
+        return Response(status_code=403, content="password required to refresh")
     if _refresh_state["running"]:
         return {"started": False, "reason": "already running"}
     _refresh_state["running"] = True

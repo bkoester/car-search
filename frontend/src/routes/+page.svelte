@@ -49,6 +49,8 @@
   }
   let refreshing = $state(false);
   let refreshNote = $state('');
+  let askPw = $state(false);
+  let refreshPw = $state('');
 
   const fmt = (n: number | null | undefined) => (n == null ? '—' : n.toLocaleString());
   const money = (n: number | null | undefined) => (n == null || !n ? '—' : '$' + n.toLocaleString());
@@ -105,9 +107,27 @@
   }
 
   async function runRefresh() {
+    // The endpoint re-verifies the typed password: a refresh spends real
+    // Marketcheck budget, so it should never fire from a stray click.
+    askPw = false;
     refreshing = true;
     refreshNote = 'refreshing…';
-    await api.startRefresh();
+    try {
+      const res = await api.startRefresh(refreshPw);
+      refreshPw = '';
+      if (res.started === false) {
+        refreshing = false;
+        refreshNote = res.reason;
+        setTimeout(() => (refreshNote = ''), 5000);
+        return;
+      }
+    } catch (e) {
+      refreshing = false;
+      refreshPw = '';
+      refreshNote = (e as Error).message === 'wrong-password' ? 'wrong password — not refreshed' : 'refresh failed';
+      setTimeout(() => (refreshNote = ''), 5000);
+      return;
+    }
     const timer = setInterval(async () => {
       const st = await api.refreshStatus();
       if (!st.running) {
@@ -172,9 +192,19 @@
   <h1>▸ car-search</h1>
   <div class="head-right">
     {#if refreshNote}<span class="refresh-note">{refreshNote}</span>{/if}
-    <button class="btn" onclick={runRefresh} disabled={refreshing}>
-      {refreshing ? '⟳ refreshing…' : '⟳ refresh data'}
-    </button>
+    {#if askPw}
+      <form class="pw-form" onsubmit={(e) => { e.preventDefault(); runRefresh(); }}>
+        <!-- svelte-ignore a11y_autofocus -->
+        <input type="password" placeholder="password to confirm" bind:value={refreshPw} autofocus />
+        <button class="btn" type="submit">go</button>
+        <button class="btn" type="button" onclick={() => { askPw = false; refreshPw = ''; }}>cancel</button>
+      </form>
+    {:else}
+      <button class="btn" onclick={() => (askPw = true)} disabled={refreshing}
+        title="spends ~15 marketcheck calls; asks for the password again">
+        {refreshing ? '⟳ refreshing…' : '⟳ refresh data'}
+      </button>
+    {/if}
   </div>
 </header>
 <p class="subtitle">used hybrid &amp; plug-in sedans · 100 mi of Ann Arbor · marketcheck + NHTSA + EPA</p>
@@ -359,6 +389,11 @@
   .subtitle { color: var(--muted); margin: 4px 0 18px; font-size: 12px; }
   .head-right { display: flex; gap: 10px; align-items: center; }
   .refresh-note { color: var(--amber); font-size: 12px; }
+  .pw-form { display: flex; gap: 6px; }
+  .pw-form input {
+    background: var(--panel); border: 1px solid var(--amber); color: var(--text);
+    border-radius: var(--radius-sm); padding: 6px 8px; font-size: 12px; width: 170px;
+  }
   .btn {
     background: var(--panel); color: var(--green); border: 1px solid var(--green-dim);
     border-radius: var(--radius-sm); padding: 6px 12px; cursor: pointer; font-family: inherit;

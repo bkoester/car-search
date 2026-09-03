@@ -108,7 +108,15 @@ export const api = {
 	vinHistory: (vin: string) =>
 		get<{ vin: string; cached: boolean; stints: HistoryStint[] }>(`/vin-history/${vin}`),
 	history: (vin: string) => get<{ history: { seen_at: string; price: number }[] }>(`/history/${vin}`),
-	startRefresh: () => fetch(`${BASE}/refresh`, { method: 'POST' }).then((r) => r.json()),
+	startRefresh: async (password: string) => {
+		const r = await fetch(`${BASE}/refresh`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ password })
+		});
+		if (r.status === 403) throw new Error('wrong-password');
+		return r.json();
+	},
 	refreshStatus: () =>
 		get<{ running: boolean; last_result: Record<string, unknown> | null; last_error: string | null }>('/refresh')
 };
