@@ -33,6 +33,21 @@ remaining count on the button. Without credentials the endpoint answers 501
 and the button is hidden. `VINAUDIT_MODE=test` makes unbilled dev calls that
 are never cached.
 
+## What's retained
+
+| table | contents | durability |
+|---|---|---|
+| `listings` | current + delisted cars (`active=0` when they leave the feed) | kept |
+| `price_history` | the app's own price observations, one row per change | append-only |
+| `vin_history` | Marketcheck market history per VIN | **merge-only** — refetched after 7 days, merged into what's held, never replaced; verbatim response in `raw` |
+| `vinaudit_reports` | paid NMVTIS reports | cached forever, verbatim response in `raw` |
+| `ratings` | NHTSA + EPA per model-year | cached forever (never changes) |
+
+`vin_history` merges rather than overwrites because Marketcheck returns
+whatever is in their index *today*, and records age out over time — these
+histories reach back years, so a plain overwrite would silently drop the
+oldest and most interesting records. The whole DB goes to S3 nightly.
+
 ## Budget
 
 Every Marketcheck call is recorded in the `api_calls` table; a refresh is ~16

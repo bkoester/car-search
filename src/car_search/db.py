@@ -61,8 +61,10 @@ CREATE TABLE IF NOT EXISTS ratings (
 
 CREATE TABLE IF NOT EXISTS vin_history (
     vin TEXT PRIMARY KEY,
-    fetched_at TEXT NOT NULL,
-    payload TEXT NOT NULL          -- deduped JSON timeline, see fetch.vin_history
+    fetched_at TEXT NOT NULL,      -- last refetch
+    payload TEXT NOT NULL,         -- MERGED JSON timeline (only ever grows)
+    raw TEXT,                      -- most recent verbatim API response
+    first_fetched_at TEXT          -- when we first saw this VIN
 );
 
 CREATE TABLE IF NOT EXISTS vinaudit_reports (
@@ -115,6 +117,10 @@ def init(path: str | None = None):
         va_have = {r[1] for r in conn.execute("PRAGMA table_info(vinaudit_reports)")}
         if "raw" not in va_have:
             conn.execute("ALTER TABLE vinaudit_reports ADD COLUMN raw TEXT")
+        vh_have = {r[1] for r in conn.execute("PRAGMA table_info(vin_history)")}
+        for col in ("raw", "first_fetched_at"):
+            if col not in vh_have:
+                conn.execute(f"ALTER TABLE vin_history ADD COLUMN {col} TEXT")
 
 
 def calls_this_month(conn) -> int:

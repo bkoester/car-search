@@ -226,25 +226,53 @@ def refresh(conn) -> dict:
 HISTORY_CACHE_DAYS = 7
 
 
+def _merge_stints(old: list, new: list) -> list:
+    """Union of two stint lists, keyed by the identity of a stint (start date,
+    price, miles, seller). A refetch must never SUBTRACT: Marketcheck returns
+    whatever is in their index today, and records age out of it over time —
+    these histories reach back years, so a plain overwrite would silently drop
+    the oldest and most interesting records. Overlapping stints keep the widest
+    date range seen.
+    """
+    by_key: dict = {}
+    for st in list(old) + list(new):
+        key = (st.get("first"), st.get("price"), st.get("miles"),
+               (st.get("seller") or "").lower())
+        prev = by_key.get(key)
+        if prev is None:
+            by_key[key] = dict(st)
+        else:
+            # keep the widest window; a later refetch may extend `last`
+            prev["last"] = max(prev.get("last") or "", st.get("last") or "")
+            for f in ("city", "state", "type"):
+                prev[f] = prev.get(f) or st.get(f)
+    return sorted(by_key.values(), key=lambda s: (s.get("first") or "", s.get("price") or 0))
+
+
 def vin_history(conn, vin: str) -> dict:
     """Marketcheck listing history for one VIN — the closest legitimate thing
     to a market-side Carfax: every time this car was listed anywhere Marketcheck
     indexes, with price, miles, dealer and dates. Costs 1 budget call on a
-    cache miss; cached for HISTORY_CACHE_DAYS (a listed car gains history
-    slowly, and the active listing's own price moves are tracked separately in
-    price_history).
+    cache miss; refetched after HISTORY_CACHE_DAYS so new records arrive.
+
+    Stored history only ever GROWS: a refetch is merged into what we already
+    hold (see _merge_stints), never substituted for it, and the verbatim
+    response is archived in `raw`. The active listing's own price moves are
+    tracked separately and append-only in price_history.
 
     The raw feed repeats near-identical records every scrape, so consecutive
     records with the same (price, miles, seller) are collapsed into one stint
     with a first/last date.
     """
     row = conn.execute(
-        "SELECT payload, fetched_at FROM vin_history WHERE vin=?", (vin,)).fetchone()
+        "SELECT payload, fetched_at, first_fetched_at FROM vin_history WHERE vin=?",
+        (vin,)).fetchone()
+    known = json.loads(row["payload"]) if row else []
     if row:
         age = (datetime.datetime.now(datetime.timezone.utc)
                - datetime.datetime.fromisoformat(row["fetched_at"])).days
         if age < HISTORY_CACHE_DAYS:
-            return {"vin": vin, "cached": True, "stints": json.loads(row["payload"])}
+            return {"vin": vin, "cached": True, "stints": known}
 
     raw = _get(conn, {"_tag": "history"}, base=API_HISTORY.format(vin=vin))
     records = raw if isinstance(raw, list) else raw.get("listings", []) or []
@@ -266,6 +294,11 @@ def vin_history(conn, vin: str) -> dict:
             "type": r.get("inventory_type"),
         })
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    conn.execute("INSERT OR REPLACE INTO vin_history VALUES (?,?,?)",
-                 (vin, now, json.dumps(stints)))
-    return {"vin": vin, "cached": False, "stints": stints}
+    merged = _merge_stints(known, stints)
+    first_seen = (row["first_fetched_at"] if row and row["first_fetched_at"] else now)
+    conn.execute(
+        "INSERT OR REPLACE INTO vin_history (vin, fetched_at, payload, raw, first_fetched_at) "
+        "VALUES (?,?,?,?,?)",
+        (vin, now, json.dumps(merged), json.dumps(raw), first_seen))
+    return {"vin": vin, "cached": False, "stints": merged,
+            "gained": len(merged) - len(known)}
