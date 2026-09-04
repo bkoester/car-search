@@ -21,6 +21,10 @@ def main():
             print(f"refresh done: {stats['seen']} active, {stats['new']} new, "
                   f"{stats['price_drops']} price drops, {stats['calls']} calls "
                   f"({spent} used this month), {enriched} model-years enriched")
+            for w in stats.get("warnings", []):
+                print(f"WARN: {w}")
+            for e in stats.get("errors", []):
+                print(f"ERROR: {e}")
         elif cmd == "enrich":
             print(f"enriched {enrich.enrich_missing(conn)} model-years")
         else:

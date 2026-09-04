@@ -37,6 +37,10 @@ RADIUS_MI = int(os.environ.get("CAR_SEARCH_RADIUS", "100"))
 MONTHLY_BUDGET = int(os.environ.get("CAR_SEARCH_BUDGET", "450"))  # of 500
 MAX_START = 500         # free tier 422s past row 500 — sweeps are split to fit
 ROWS = 50               # free-tier max
+# A sweep whose num_found reaches MAX_START silently loses every listing past
+# row 500 — no error, the count just plateaus. Warn while there is still room
+# to act (split the sweep by price band or year range).
+CEILING_WARN_MARGIN = 50
 
 POWERTRAINS = "HEV,PHEV"
 BODY_TYPES = "Sedan,Hatchback,Wagon"
@@ -84,9 +88,13 @@ def _get(conn, params: dict, base: str = API_BASE) -> dict:
         conn.commit()
 
 
-def _paged(conn, base_params: dict, tag: str):
+def _paged(conn, base_params: dict, tag: str, report: dict | None = None):
     """Yield listings across pages, stopping at num_found or the free-tier
-    pagination ceiling (rows past MAX_START return HTTP 422)."""
+    pagination ceiling (rows past MAX_START return HTTP 422).
+
+    `report`, if given, receives this sweep's num_found from the first page so
+    the caller can tell how close it is to the ceiling.
+    """
     start = 0
     while start < MAX_START:
         p = dict(base_params, rows=ROWS, start=start, _tag=tag)
@@ -96,6 +104,8 @@ def _paged(conn, base_params: dict, tag: str):
             if e.code == 422:  # deep-pagination cap — treat as end of results
                 return
             raise
+        if report is not None and "num_found" not in report:
+            report["num_found"] = data.get("num_found", 0)
         listings = data.get("listings", [])
         yield from listings
         start += len(listings)
@@ -192,10 +202,11 @@ def refresh(conn) -> dict:
         ("local-niro", {"car_type": "used", "zip": HOME_ZIP, "radius": RADIUS_MI,
                         "powertrain_type": POWERTRAINS, "model": ",".join(EXTRA_MODELS)}),
     ]
-    errors = []
+    errors, warnings = [], []
     for tag, params in sweeps:
+        report: dict = {}
         try:
-            for raw in _paged(conn, params, tag):
+            for raw in _paged(conn, params, tag, report):
                 row = _norm(raw)
                 if not row:
                     continue
@@ -208,6 +219,15 @@ def refresh(conn) -> dict:
             raise
         except Exception as e:  # one bad sweep must not lose the others
             errors.append(f"{tag}: {type(e).__name__} {e}")
+        nf = report.get("num_found", 0)
+        if nf > MAX_START:
+            errors.append(
+                f"TRUNCATED {tag}: {nf} listings match but the API ceiling is "
+                f"{MAX_START} — {nf - MAX_START} were NOT fetched. Split this sweep.")
+        elif nf > MAX_START - CEILING_WARN_MARGIN:
+            warnings.append(
+                f"{tag}: {nf} of {MAX_START} rows — {MAX_START - nf} from the API "
+                f"ceiling. Split this sweep before it truncates.")
 
     # Anything we didn't see this pass is gone from the feed: sold or delisted.
     if seen_vins:
@@ -216,11 +236,12 @@ def refresh(conn) -> dict:
             f"UPDATE listings SET active=0 WHERE active=1 AND vin NOT IN ({qmarks})",
             list(seen_vins))
     calls = db.calls_this_month(conn) - calls_before
+    note = "; ".join(errors + warnings) or None
     conn.execute("INSERT INTO refreshes VALUES (?,?,?,?,?,?,?)",
                  (now, datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                  len(seen_vins), new_n, drop_n, calls, "; ".join(errors) or None))
+                  len(seen_vins), new_n, drop_n, calls, note))
     return {"seen": len(seen_vins), "new": new_n, "price_drops": drop_n,
-            "calls": calls, "errors": errors}
+            "calls": calls, "errors": errors, "warnings": warnings}
 
 
 HISTORY_CACHE_DAYS = 7

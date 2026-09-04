@@ -209,6 +209,13 @@
 </header>
 <p class="subtitle">used hybrid &amp; plug-in sedans · 100 mi of Ann Arbor · marketcheck + NHTSA + EPA</p>
 
+{#if stats?.last_refresh?.note}
+  <div class="sweep-note" class:err={String(stats.last_refresh.note).includes('TRUNCATED')}>
+    {String(stats.last_refresh.note).includes('TRUNCATED') ? '⛔' : '⚠'}
+    {stats.last_refresh.note}
+  </div>
+{/if}
+
 {#if stats}
   <div class="stat-row">
     <StatCard label="active listings" value={fmt(stats.active)} />
@@ -400,6 +407,12 @@
   }
   .btn:hover:not(:disabled) { border-color: var(--green); }
   .btn:disabled { opacity: 0.6; cursor: wait; }
+  .sweep-note {
+    border: 1px solid var(--amber); color: var(--amber); background: var(--panel);
+    border-radius: var(--radius-sm); padding: 8px 12px; font-size: 12px;
+    margin-bottom: 12px; line-height: 1.5;
+  }
+  .sweep-note.err { border-color: var(--red); color: var(--red); }
   .stat-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
   .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; align-items: center; }
   .filters input, .filters select {

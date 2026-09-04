@@ -84,7 +84,7 @@ export interface Stats {
 	new_7d: number;
 	price_changes_7d: number;
 	models: ModelStat[];
-	last_refresh: Record<string, unknown> | null;
+	last_refresh: { note?: string | null; [k: string]: unknown } | null;
 	api_calls_month: number;
 	api_budget: number;
 }
