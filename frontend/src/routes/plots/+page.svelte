@@ -1,11 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, type PlotRow } from '$lib/api';
-  import Scatter, { type Pt } from '$lib/plots/Scatter.svelte';
-  import Strips, { type Group } from '$lib/plots/Strips.svelte';
+  import Histogram, { type Group } from '$lib/plots/Histogram.svelte';
   import {
-    SERIES, OTHER, MAX_SLOTS, COND_COLOR, COND_ORDER, PT_COLOR, PT_ORDER, METRICS, shapeFor,
-    summarize, money, int, type MetricKey, type Shape
+    SERIES, OTHER, MAX_SLOTS, COND_COLOR, COND_ORDER, PT_COLOR, PT_ORDER, METRICS,
+    summarize, money, int, type MetricKey
   } from '$lib/plots/plots';
 
   let rows = $state<PlotRow[]>([]);
@@ -18,8 +17,7 @@
   let selected = $state<Set<string>>(new Set());     // model names; empty = all
   let modelQuery = $state('');
   let colorBy = $state<'condition' | 'model' | 'powertrain'>('condition');
-  let xKey = $state<MetricKey>('miles');
-  let yKey = $state<MetricKey>('price');
+  let mode = $state<'stack' | 'share'>('stack');   // bar heights: counts, or % of each group
   let focus = $state<string | null>(null);           // legend click → emphasis
 
   const modelOf = (r: PlotRow) => `${r.make ?? '?'} ${r.model ?? '?'}`;
@@ -60,10 +58,6 @@
     if (colorBy === 'powertrain') return PT_COLOR[g] ?? OTHER;
     const s = modelSlots.get(g); return s == null ? OTHER : SERIES[s];
   }
-  function shapeOf(g: string): Shape {
-    if (colorBy !== 'model') return 'circle';
-    const s = modelSlots.get(g); return s == null ? 'circle' : shapeFor(s);
-  }
   let groups = $derived.by(() => {
     const present = new Set(visible.map(groupOf));
     if (colorBy === 'condition') return COND_ORDER.filter((c) => present.has(c)).concat(present.has('unknown') ? ['unknown'] : []);
@@ -77,24 +71,10 @@
   const val = (r: PlotRow, k: MetricKey): number | null => {
     const v = r[k]; return v == null || (k === 'price' && v === 0) ? null : v;
   };
-  let points = $derived<Pt[]>(visible.flatMap((r) => {
-    const x = val(r, xKey), y = val(r, yKey);
-    if (x == null || y == null) return [];
-    const g = groupOf(r);
-    return [{
-      x, y, group: g, color: colorOf(g), shape: shapeOf(g), key: r.vin, dim: focus != null && g !== focus,
-      title: `${r.year ?? ''} ${modelOf(r)} ${r.trim ?? ''}`.trim(),
-      sub: [r.condition === 'certified' ? 'cpo' : r.condition, r.powertrain, r.dealer_city].filter(Boolean).join(' · ')
-    }];
-  }));
-  let dropped = $derived(visible.length - points.length);
-
-  function strips(k: MetricKey): Group[] {
+  function hist(k: MetricKey): Group[] {
     return groups.map((g) => ({
       name: g === 'certified' ? 'cpo' : g, color: colorOf(g), dim: focus != null && g !== focus,
-      values: visible.filter((r) => groupOf(r) === g).flatMap((r) => {
-        const v = val(r, k); return v == null ? [] : [{ v, key: r.vin, title: `${r.year ?? ''} ${modelOf(r)}` }];
-      })
+      values: visible.filter((r) => groupOf(r) === g).flatMap((r) => { const v = val(r, k); return v == null ? [] : [v]; })
     }));
   }
   let table = $derived(groups.map((g) => {
@@ -114,7 +94,7 @@
   <h1>▸ car-search / plots</h1>
   <a class="nav-link" href="/">← listings</a>
 </header>
-<p class="subtitle">compare new / cpo / used, or models within a powertrain · {visible.length} of {rows.length} active listings</p>
+<p class="subtitle">price · miles · days on market histograms by condition, model or powertrain · {visible.length} of {rows.length} active listings</p>
 
 {#if error}<p class="error">{error}</p>{/if}
 {#if loading}<p class="muted">loading…</p>{/if}
@@ -139,11 +119,11 @@
       <option value="powertrain">powertrain</option>
     </select>
   </label>
-  <label>x
-    <select bind:value={xKey}>{#each Object.entries(METRICS) as [k, mt]}<option value={k}>{mt.label}</option>{/each}</select>
-  </label>
-  <label>y
-    <select bind:value={yKey}>{#each Object.entries(METRICS) as [k, mt]}<option value={k}>{mt.label}</option>{/each}</select>
+  <label>bars
+    <select bind:value={mode}>
+      <option value="stack">stacked counts</option>
+      <option value="share">% of each group</option>
+    </select>
   </label>
 </div>
 
@@ -170,9 +150,7 @@
       {#each groups as g (g)}
         <button class="leg" class:dim={focus != null && focus !== g} onclick={() => (focus = focus === g ? null : g)}
           title="click to highlight">
-          <svg width="14" height="14" viewBox="-7 -7 14 14"><path d={
-            (() => { const s = shapeOf(g); return s === 'circle' ? 'M-4,0a4,4 0 1,0 8,0a4,4 0 1,0 -8,0Z' : s === 'square' ? 'M-4,-4h8v8h-8Z' : s === 'triangle' ? 'M0,-4.6L4.4,3.4L-4.4,3.4Z' : 'M0,-5L5,0L0,5L-5,0Z'; })()
-          } fill={colorOf(g)} /></svg>
+          <span class="sw" style="background:{colorOf(g)}"></span>
           {g === 'certified' ? 'cpo' : g}
         </button>
       {/each}
@@ -180,22 +158,15 @@
     </div>
   {/if}
 
-  <section class="card">
-    <div class="card-head">
-      <span>{METRICS[yKey].label} vs {METRICS[xKey].label}</span>
-      <span class="muted">{points.length} points{dropped ? ` · ${dropped} without ${METRICS[xKey].label}/${METRICS[yKey].label}` : ''}</span>
-    </div>
-    <Scatter {points} xLabel={METRICS[xKey].label} yLabel={METRICS[yKey].label} xFmt={METRICS[xKey].fmt} yFmt={METRICS[yKey].fmt} />
-  </section>
-
-  <section class="card">
-    <div class="card-head"><span>distribution by {colorBy}</span><span class="muted">dots · IQR bar · median tick</span></div>
-    <div class="strip-row">
-      <Strips groups={strips('price')} label="price" fmt={money} />
-      <Strips groups={strips('miles')} label="miles" fmt={int} />
-      <Strips groups={strips('dom')} label="days on market" fmt={int} />
-    </div>
-  </section>
+  {#each (['price', 'miles', 'dom'] as MetricKey[]) as k (k)}
+    <section class="card">
+      <div class="card-head">
+        <span>{METRICS[k].label} by {colorBy}</span>
+        <span class="muted">{mode === 'share' ? 'each bar = % of that group' : 'stacked counts'} · hover a bin</span>
+      </div>
+      <Histogram groups={hist(k)} label={METRICS[k].label} fmt={METRICS[k].fmt} {mode} />
+    </section>
+  {/each}
 
   <section class="card">
     <div class="card-head"><span>summary</span><span class="muted">medians</span></div>
@@ -251,8 +222,7 @@
   .leg { background: none; border: 0; color: var(--text); font-family: var(--font-mono); font-size: 12px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; padding: 2px 4px; border-radius: var(--radius-sm); }
   .leg:hover { background: var(--panel-2); }
   .leg.dim { color: var(--muted); opacity: 0.6; }
-  .strip-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
-  @media (max-width: 900px) { .strip-row { grid-template-columns: 1fr; } }
+  .leg .sw { margin-right: 0; }
   .table-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
   th { text-align: left; padding: 6px 8px; color: var(--muted); border-bottom: 1px solid var(--border); font-weight: 400; }

@@ -4,7 +4,7 @@
 // Palette: the dataviz reference dark palette, re-validated against this app's
 // panel surface (#11150F) on 2026-09-08 — all eight slots pass the lightness
 // band, chroma floor, CVD separation and contrast checks; the first three pass
-// with every pair compared, which is what a scatter needs. The app's own accent
+// with every pair compared. The app's own accent
 // tokens (--green/--amber/--cyan) are too light for marks on this surface and
 // fail the colorblind checks, so they stay on text and badges.
 export const SERIES = [
@@ -20,25 +20,6 @@ export const COND_COLOR: Record<string, string> = {
 export const COND_ORDER = ['new', 'certified', 'used'];
 export const PT_COLOR: Record<string, string> = { PHEV: SERIES[0], HEV: SERIES[2] };
 export const PT_ORDER = ['PHEV', 'HEV'];
-
-// Composite encoding for many-series scatters: hue × shape, so slots 5–8 are
-// told apart by outline as well as color.
-export const SHAPES = ['circle', 'square', 'triangle', 'diamond'] as const;
-export type Shape = (typeof SHAPES)[number];
-export const shapeFor = (slot: number): Shape => SHAPES[slot % SHAPES.length];
-
-export function shapePath(shape: Shape, cx: number, cy: number, r: number): string {
-	switch (shape) {
-		case 'square':
-			return `M${cx - r},${cy - r}h${2 * r}v${2 * r}h${-2 * r}Z`;
-		case 'triangle':
-			return `M${cx},${cy - r * 1.15}L${cx + r * 1.1},${cy + r * 0.85}L${cx - r * 1.1},${cy + r * 0.85}Z`;
-		case 'diamond':
-			return `M${cx},${cy - r * 1.25}L${cx + r * 1.25},${cy}L${cx},${cy + r * 1.25}L${cx - r * 1.25},${cy}Z`;
-		default:
-			return `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`;
-	}
-}
 
 export const money = (v: number) => '$' + Math.round(v).toLocaleString();
 export const int = (v: number) => Math.round(v).toLocaleString();
