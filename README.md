@@ -22,6 +22,20 @@ the $299/mo tier. Online-delivery retailers whose inventory *is* local
 (driveway.com, rightway.com, …) come through the normal sweep and are tagged
 `seller_type=online`. MHEV (48-volt mild hybrids) is deliberately excluded.
 
+## Plots page
+
+`/plots` compares the active inventory visually, entirely client-side from
+`/api/plot` (every active listing, compact, no row cap). One filter row scopes
+everything: powertrain, condition chips (new / cpo / used), colour-by
+(condition, model, powertrain), and the scatter's x/y metric (price, miles,
+days on market, model year); a model chip list narrows to any set of models.
+Below it: a nearest-point-hover scatter, three distribution strips (dots, IQR
+bar, median tick) for price / miles / days on market by group, and a median
+table. Clicking a legend entry highlights that group. Colours are the dataviz
+reference dark palette (validated colourblind-safe on this surface); with
+colour-by-model the eight most common of the chosen models get a hue and a
+marker shape, the rest fold into "Other".
+
 ## Title history (NMVTIS via VinAudit) — optional
 
 `/api/title-check/{vin}` pulls federal NMVTIS title data through VinAudit:

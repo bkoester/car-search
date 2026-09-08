@@ -40,6 +40,22 @@ export interface Listing {
 	dom: number | null;
 }
 
+/** Compact row for the plots page — see /api/plot. */
+export interface PlotRow {
+	vin: string;
+	year: number | null;
+	make: string | null;
+	model: string | null;
+	trim: string | null;
+	powertrain: 'HEV' | 'PHEV' | null;
+	condition: 'new' | 'certified' | 'used' | null;
+	price: number | null;
+	miles: number | null;
+	dom: number | null;
+	dealer_city: string | null;
+	listing_url: string | null;
+}
+
 export interface TitleReport {
 	vin: string;
 	cached: boolean;
@@ -102,6 +118,7 @@ async function get<T>(path: string): Promise<T> {
 export const api = {
 	stats: () => get<Stats>('/stats'),
 	listings: (qs: string) => get<{ count: number; listings: Listing[] }>(`/listings?${qs}`),
+	plot: () => get<{ count: number; listings: PlotRow[] }>('/plot'),
 	titleCheck: async (vin: string) => {
 		const r = await fetch(`/api/title-check/${vin}`);
 		if (r.status === 501) throw new Error('not-configured');

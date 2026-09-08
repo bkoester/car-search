@@ -116,6 +116,19 @@ def listings(
     return {"count": len(rows), "listings": rows}
 
 
+@app.get("/api/plot")
+def plot_rows() -> dict[str, Any]:
+    """Every active listing, compact, for the client-side plots page. No LIMIT:
+    the page filters in the browser so its numbers always agree with each
+    other, and ~1500 rows x 12 fields is ~150 KB."""
+    with _connect() as conn:
+        rows = [dict(r) for r in conn.execute("""
+            SELECT vin, year, make, model, trim, powertrain, condition,
+                   price, miles, dom, dealer_city, listing_url
+            FROM listings WHERE active=1""")]
+    return {"count": len(rows), "listings": rows}
+
+
 @app.get("/api/stats")
 def stats() -> dict[str, Any]:
     with _connect() as conn:

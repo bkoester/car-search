@@ -195,6 +195,7 @@
 <header class="page-head">
   <h1>▸ car-search</h1>
   <div class="head-right">
+    <a class="nav-link" href="/plots">plots →</a>
     {#if refreshNote}<span class="refresh-note">{refreshNote}</span>{/if}
     {#if askPw}
       <form class="pw-form" onsubmit={(e) => { e.preventDefault(); runRefresh(); }}>
@@ -412,6 +413,8 @@
   .subtitle { color: var(--muted); margin: 4px 0 18px; font-size: 12px; }
   .head-right { display: flex; gap: 10px; align-items: center; }
   .refresh-note { color: var(--amber); font-size: 12px; }
+  .nav-link { color: var(--cyan); font-size: 12px; text-decoration: none; }
+  .nav-link:hover { text-decoration: underline; }
   .pw-form { display: flex; gap: 6px; align-items: center; }
   .pw-form .chk { display: flex; gap: 4px; align-items: center; font-size: 11px; color: var(--muted); white-space: nowrap; cursor: pointer; }
   .pw-form input {
