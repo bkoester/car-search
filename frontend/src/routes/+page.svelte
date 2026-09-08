@@ -10,6 +10,7 @@
 
   // Filters (server-side)
   let powertrain = $state('');
+  let condition = $state('');
   let model = $state('');
   let yearMin = $state('');
   let priceMax = $state('');
@@ -51,6 +52,7 @@
   let refreshNote = $state('');
   let askPw = $state(false);
   let refreshPw = $state('');
+  let refreshNew = $state(false); // new-car sweep is opt-in: ~26 extra calls
 
   const fmt = (n: number | null | undefined) => (n == null ? '—' : n.toLocaleString());
   const money = (n: number | null | undefined) => (n == null || !n ? '—' : '$' + n.toLocaleString());
@@ -58,6 +60,7 @@
   function qs(): string {
     const p = new URLSearchParams();
     if (powertrain) p.set('powertrain', powertrain);
+    if (condition) p.set('condition', condition);
     if (model) p.set('model', model);
     if (yearMin) p.set('year_min', yearMin);
     if (priceMax) p.set('price_max', priceMax);
@@ -113,8 +116,9 @@
     refreshing = true;
     refreshNote = 'refreshing…';
     try {
-      const res = await api.startRefresh(refreshPw);
+      const res = await api.startRefresh(refreshPw, refreshNew);
       refreshPw = '';
+      refreshNew = false;
       if (res.started === false) {
         refreshing = false;
         refreshNote = res.reason;
@@ -171,7 +175,7 @@
       })
         .bindPopup(
           `<b>${l.year} ${l.make} ${l.model}</b> ${l.trim ?? ''}<br>` +
-          `${money(l.price)} · ${fmt(l.miles)} mi · ${l.powertrain}<br>` +
+          `${money(l.price)} · ${fmt(l.miles)} mi · ${l.powertrain} · ${l.condition ?? ''}<br>` +
           `${l.dealer_name ?? ''}, ${l.dealer_city ?? ''}<br>` +
           (l.listing_url ? `<a href="${l.listing_url}" target="_blank" rel="noopener">listing ↗</a>` : '')
         )
@@ -196,18 +200,21 @@
       <form class="pw-form" onsubmit={(e) => { e.preventDefault(); runRefresh(); }}>
         <!-- svelte-ignore a11y_autofocus -->
         <input type="password" placeholder="password to confirm" bind:value={refreshPw} autofocus />
+        <label class="chk" title="also sweep new cars — about 26 extra marketcheck calls">
+          <input type="checkbox" bind:checked={refreshNew} /> + new cars
+        </label>
         <button class="btn" type="submit">go</button>
         <button class="btn" type="button" onclick={() => { askPw = false; refreshPw = ''; }}>cancel</button>
       </form>
     {:else}
       <button class="btn" onclick={() => (askPw = true)} disabled={refreshing}
-        title="spends ~15 marketcheck calls; asks for the password again">
+        title="spends ~13 marketcheck calls (~40 with new cars); asks for the password again">
         {refreshing ? '⟳ refreshing…' : '⟳ refresh data'}
       </button>
     {/if}
   </div>
 </header>
-<p class="subtitle">used hybrid &amp; plug-in sedans · 100 mi of Ann Arbor · marketcheck + NHTSA + EPA</p>
+<p class="subtitle">new, certified &amp; used hybrid / plug-in sedans · 100 mi of Ann Arbor · marketcheck + NHTSA + EPA</p>
 
 {#if stats?.last_refresh?.note}
   <div class="sweep-note" class:err={String(stats.last_refresh.note).includes('TRUNCATED')}>
@@ -219,7 +226,8 @@
 {#if stats}
   <div class="stat-row">
     <StatCard label="active listings" value={fmt(stats.active)} />
-    <StatCard label="hybrid / plug-in" value={`${stats.hev} / ${stats.phev}`} />
+    <StatCard label="hybrid / plug-in" value={`${stats.hev} / ${stats.phev}`}
+      sub={`new ${stats.new_cars} · cpo ${stats.certified} · used ${stats.used}`} />
     <StatCard label="new this week" value={fmt(stats.new_7d)} />
     <StatCard label="api budget" value={`${stats.api_calls_month}/${stats.api_budget}`} />
   </div>
@@ -230,6 +238,12 @@
     <option value="">all powertrains</option>
     <option value="HEV">hybrid (HEV)</option>
     <option value="PHEV">plug-in (PHEV)</option>
+  </select>
+  <select bind:value={condition} onchange={load}>
+    <option value="">any condition</option>
+    <option value="new">new</option>
+    <option value="certified">certified (CPO)</option>
+    <option value="used">used</option>
   </select>
   <select bind:value={model} onchange={load}>
     <option value="">all models</option>
@@ -262,6 +276,7 @@
           <th onclick={() => sortBy('price')}>price</th>
           <th onclick={() => sortBy('miles')}>miles</th>
           <th onclick={() => sortBy('powertrain')}>pt</th>
+          <th onclick={() => sortBy('condition')}>cond</th>
           <th onclick={() => sortBy('epa_combined_mpg')}>mpg</th>
           <th>ev rng</th>
           <th onclick={() => sortBy('stars')}>nhtsa</th>
@@ -280,6 +295,7 @@
             <td class="price">{money(l.price)}</td>
             <td>{fmt(l.miles)}</td>
             <td><span class="pt {l.powertrain}">{l.powertrain}</span></td>
+            <td><span class="cond {l.condition}">{l.condition === 'certified' ? 'cpo' : (l.condition ?? '—')}</span></td>
             <td>{l.epa_combined_mpg ?? '—'}</td>
             <td>{l.epa_electric_range ? l.epa_electric_range + ' mi' : '—'}</td>
             <td class="stars">{l.nhtsa_overall ? '★'.repeat(Number(l.nhtsa_overall)) : '—'}</td>
@@ -290,7 +306,7 @@
           </tr>
           {#if expanded === l.vin}
             <tr class="detail">
-              <td colspan="13">
+              <td colspan="14">
                 <div class="detail-grid">
                   {#if l.photo_url}<img src={l.photo_url} alt="{l.year} {l.make} {l.model}" />{/if}
                   <div>
@@ -396,7 +412,8 @@
   .subtitle { color: var(--muted); margin: 4px 0 18px; font-size: 12px; }
   .head-right { display: flex; gap: 10px; align-items: center; }
   .refresh-note { color: var(--amber); font-size: 12px; }
-  .pw-form { display: flex; gap: 6px; }
+  .pw-form { display: flex; gap: 6px; align-items: center; }
+  .pw-form .chk { display: flex; gap: 4px; align-items: center; font-size: 11px; color: var(--muted); white-space: nowrap; cursor: pointer; }
   .pw-form input {
     background: var(--panel); border: 1px solid var(--amber); color: var(--text);
     border-radius: var(--radius-sm); padding: 6px 8px; font-size: 12px; width: 170px;
@@ -442,6 +459,9 @@
   .pt { padding: 1px 6px; border-radius: 3px; font-size: 11px; }
   .pt.HEV { color: var(--green); border: 1px solid var(--green-dim); }
   .pt.PHEV { color: var(--cyan); border: 1px solid var(--cyan); }
+  .cond { padding: 1px 6px; border-radius: 3px; font-size: 11px; color: var(--muted); border: 1px solid var(--border); }
+  .cond.new { color: var(--amber); border-color: var(--amber); }
+  .cond.certified { color: var(--green); border-color: var(--green-dim); }
   .count-line { font-size: 11px; margin-bottom: 6px; }
   tr.detail td { background: var(--panel); white-space: normal; }
   .detail-grid { display: flex; gap: 14px; padding: 6px 2px; }

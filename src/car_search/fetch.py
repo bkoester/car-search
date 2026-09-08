@@ -1,9 +1,14 @@
 """Marketcheck fetcher: hybrid/PHEV sedan-class listings.
 
-Two sweeps per refresh:
-  1. Local: everything HEV/PHEV in sedan-ish body types within RADIUS_MI of
-     HOME_ZIP (the free tier caps radius at 100 miles anyway).
-  2. (dropped) A national online-retailer sweep was tried and doesn't work on
+Sweeps per refresh, all within RADIUS_MI of HOME_ZIP (the free tier caps radius
+at 100 miles anyway), one per (car_type, powertrain):
+  1. Used: everything HEV/PHEV in sedan-ish body types. Certified (CPO) cars
+     are NOT a separate query — Marketcheck files them under car_type=used with
+     is_certified=true, so they ride along for free and get condition=certified.
+  2. New: same shape with car_type=new. Never automatic — only when a refresh
+     is explicitly asked to include it (CLI --new, or the UI checkbox), because
+     it is ~2x the cost of the used sweep and new inventory turns over slowly.
+  3. (dropped) A national online-retailer sweep was tried and doesn't work on
      the free tier: queries without zip+radius report num_found but return ZERO
      listing rows, and Carvana's inventory is geolocated at their national
      hubs, none within 100 miles of Ann Arbor. Verified 2026-09-02. Online
@@ -13,14 +18,17 @@ Two sweeps per refresh:
 MHEV (48-volt mild hybrids) is deliberately NOT requested: those are ordinary
 combustion cars with a big starter motor, not what Ben means by "hybrid".
 
-Budget: the free tier allows 500 calls/month, 100-mile radius, 50 rows/call.
-Every request is written to api_calls, and a refresh aborts up front if the
-month's spend would exceed MONTHLY_BUDGET. At ~15 calls per refresh an
-every-other-day timer uses ~230/month, leaving headroom for manual refreshes.
+Budget: the free tier allows 500 calls/month, 100-mile radius, 50 rows/call,
+and refuses to page past row 500 — any query matching more is split along
+facets (make -> model -> year) by _sweep until each piece fits. Every request
+is written to api_calls, and a refresh aborts up front if the month's spend
+would exceed MONTHLY_BUDGET. Measured 2026-09-08: used ~13 calls, new ~26.
+The every-other-day timer runs used only (~195/month); new is manual.
 """
 from __future__ import annotations
 
 import datetime
+import itertools
 import json
 import os
 import time
@@ -37,10 +45,12 @@ RADIUS_MI = int(os.environ.get("CAR_SEARCH_RADIUS", "100"))
 MONTHLY_BUDGET = int(os.environ.get("CAR_SEARCH_BUDGET", "450"))  # of 500
 MAX_START = 500         # free tier 422s past row 500 — sweeps are split to fit
 ROWS = 50               # free-tier max
-# A sweep whose num_found reaches MAX_START silently loses every listing past
-# row 500 — no error, the count just plateaus. Warn while there is still room
-# to act (split the sweep by price band or year range).
-CEILING_WARN_MARGIN = 50
+# A query matching more than MAX_START rows is split along these facets, in
+# this order, until every piece fits. make alone is not enough: Toyota new HEV
+# is 534 locally, so it goes on to model (Camry 424, Corolla 59, ...).
+SPLIT_DIMS = ("make", "model", "year")
+FACET_LIMIT = 40        # facet buckets asked for per split; warned if they don't cover num_found
+CAR_TYPES = ("used", "new")   # certified comes inside `used` (see module doc)
 
 POWERTRAINS = "HEV,PHEV"
 BODY_TYPES = "Sedan,Hatchback,Wagon"
@@ -106,12 +116,62 @@ def _paged(conn, base_params: dict, tag: str, report: dict | None = None):
             raise
         if report is not None and "num_found" not in report:
             report["num_found"] = data.get("num_found", 0)
+            report["facets"] = data.get("facets") or {}
         listings = data.get("listings", [])
         yield from listings
         start += len(listings)
         if start >= data.get("num_found", 0) or not listings:
             return
         time.sleep(0.3)  # free tier: 5 req/s — stay far under
+
+
+def _sweep(conn, params: dict, tag: str, report: dict, dims: tuple = SPLIT_DIMS):
+    """Yield every listing matching `params`, however many there are.
+
+    The free tier stops paging at MAX_START rows, so a query that matches more
+    is split along the next facet in `dims` and each bucket swept recursively.
+    The facet counts ride along on page 1 at no cost, so a split costs exactly
+    one extra call — the oversized query's first page, whose rows are ingested
+    anyway. Buckets that fit are simply paged through.
+
+    `report` collects: num_found (top-level), splits (informational),
+    truncated (dims exhausted and still > MAX_START: rows were LOST) and
+    uncovered (facet cap hit: some bucket was never enumerated).
+    """
+    dim = dims[0] if dims else None
+    p = dict(params, facets=f"{dim}|0|{FACET_LIMIT}") if dim else dict(params)
+    page: dict = {}
+    pages = _paged(conn, p, tag, page)
+    first = list(itertools.islice(pages, ROWS))   # page 1 only; no 2nd call yet
+    nf = page.get("num_found", 0)
+    report.setdefault("num_found", nf)
+    yield from first
+    if nf <= MAX_START:
+        yield from pages
+        return
+    if not dim:
+        report.setdefault("truncated", []).append(f"{tag}: {nf} match")
+        yield from pages                          # salvage what the cap allows
+        return
+    pages.close()
+    buckets = (page.get("facets") or {}).get(dim) or []
+    covered = sum(b.get("count", 0) for b in buckets)
+    if covered < nf:
+        report.setdefault("uncovered", []).append(
+            f"{tag}: {dim} facets cover {covered} of {nf} — raise FACET_LIMIT")
+    report.setdefault("splits", []).append(
+        f"{tag}: {nf} > {MAX_START}, split by {dim} into {len(buckets)}")
+    for b in buckets:
+        yield from _sweep(conn, dict(params, **{dim: b["item"]}),
+                          f"{tag}/{b['item']}", report, dims[1:])
+
+
+def _condition(l: dict) -> str | None:
+    """new | certified | used. Marketcheck files CPO cars as inventory_type
+    'used' with is_certified=true, so certified is derived, never queried."""
+    if l.get("is_certified"):
+        return "certified"
+    return (l.get("inventory_type") or "").lower() or None
 
 
 def _norm(l: dict) -> dict | None:
@@ -132,6 +192,7 @@ def _norm(l: dict) -> dict | None:
         "trim": b.get("trim"),
         "powertrain": b.get("powertrain_type"),
         "body_type": b.get("body_type"),
+        "condition": _condition(l),
         "price": l.get("price"), "miles": l.get("miles"),
         "exterior_color": l.get("exterior_color"),
         "features": json.dumps(feats) if feats else None,
@@ -159,10 +220,10 @@ def _upsert(conn, row: dict, seller_type: str, now: str) -> tuple[bool, bool]:
     dropped = False
     if old is None:
         conn.execute("""INSERT INTO listings (vin,year,make,model,trim,powertrain,body_type,
-            price,miles,exterior_color,features,dealer_name,dealer_city,dealer_state,
+            condition,price,miles,exterior_color,features,dealer_name,dealer_city,dealer_state,
             latitude,longitude,distance_mi,source,listing_url,photo_url,seller_type,
             carfax_1_owner,carfax_clean_title,dom,first_seen,last_seen,active)
-            VALUES (:vin,:year,:make,:model,:trim,:powertrain,:body_type,:price,:miles,
+            VALUES (:vin,:year,:make,:model,:trim,:powertrain,:body_type,:condition,:price,:miles,
             :exterior_color,:features,:dealer_name,:dealer_city,:dealer_state,:latitude,
             :longitude,:distance_mi,:source,:listing_url,:photo_url,:seller_type,
             :carfax_1_owner,:carfax_clean_title,:dom,:now,:now,1)""",
@@ -175,6 +236,7 @@ def _upsert(conn, row: dict, seller_type: str, now: str) -> tuple[bool, bool]:
                      (row["vin"], now, row["price"]))
         dropped = bool(old["price"] and row["price"] < old["price"])
     conn.execute("""UPDATE listings SET price=:price, miles=:miles,
+        condition=COALESCE(:condition, condition),
         dealer_name=:dealer_name, dealer_city=:dealer_city, dealer_state=:dealer_state,
         latitude=:latitude, longitude=:longitude, distance_mi=:distance_mi,
         source=:source, listing_url=:listing_url,
@@ -187,26 +249,32 @@ def _upsert(conn, row: dict, seller_type: str, now: str) -> tuple[bool, bool]:
     return False, dropped
 
 
-def refresh(conn) -> dict:
+def refresh(conn, include_new: bool = False) -> dict:
+    """One pass over the feed. The used sweep (which carries certified) always
+    runs; the new-car sweep (~26 extra calls) only when include_new is True.
+    There is deliberately no schedule for it — Ben triggers it by hand."""
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     calls_before = db.calls_this_month(conn)
     seen_vins, new_n, drop_n = set(), 0, 0
+    car_types = [ct for ct in CAR_TYPES if ct != "new" or include_new]
 
-    # One sweep per powertrain so each stays under the 500-row pagination cap
-    # (HEV alone is ~470 locally; combined they would blow past it).
-    sweeps = [
-        (f"local-{pt}", {"car_type": "used", "zip": HOME_ZIP, "radius": RADIUS_MI,
-                         "powertrain_type": pt, "body_type": BODY_TYPES})
-        for pt in POWERTRAINS.split(",")
-    ] + [
-        ("local-niro", {"car_type": "used", "zip": HOME_ZIP, "radius": RADIUS_MI,
-                        "powertrain_type": POWERTRAINS, "model": ",".join(EXTRA_MODELS)}),
-    ]
-    errors, warnings = [], []
+    # One sweep per (car_type, powertrain). _sweep splits any that exceed the
+    # 500-row pagination cap (new HEV is ~850 locally, used HEV ~480).
+    sweeps = []
+    for ct in car_types:
+        sweeps += [
+            (f"{ct}-{pt}", {"car_type": ct, "zip": HOME_ZIP, "radius": RADIUS_MI,
+                            "powertrain_type": pt, "body_type": BODY_TYPES})
+            for pt in POWERTRAINS.split(",")
+        ] + [
+            (f"{ct}-niro", {"car_type": ct, "zip": HOME_ZIP, "radius": RADIUS_MI,
+                            "powertrain_type": POWERTRAINS, "model": ",".join(EXTRA_MODELS)}),
+        ]
+    errors, warnings, splits, failed_types = [], [], [], set()
     for tag, params in sweeps:
         report: dict = {}
         try:
-            for raw in _paged(conn, params, tag, report):
+            for raw in _sweep(conn, params, tag, report):
                 row = _norm(raw)
                 if not row:
                     continue
@@ -219,29 +287,36 @@ def refresh(conn) -> dict:
             raise
         except Exception as e:  # one bad sweep must not lose the others
             errors.append(f"{tag}: {type(e).__name__} {e}")
-        nf = report.get("num_found", 0)
-        if nf > MAX_START:
-            errors.append(
-                f"TRUNCATED {tag}: {nf} listings match but the API ceiling is "
-                f"{MAX_START} — {nf - MAX_START} were NOT fetched. Split this sweep.")
-        elif nf > MAX_START - CEILING_WARN_MARGIN:
-            warnings.append(
-                f"{tag}: {nf} of {MAX_START} rows — {MAX_START - nf} from the API "
-                f"ceiling. Split this sweep before it truncates.")
+            failed_types.add(params["car_type"])
+        splits += report.get("splits", [])
+        for t in report.get("truncated", []):
+            errors.append(f"TRUNCATED {t} but the API ceiling is {MAX_START} and every "
+                          f"split dim is used up — rows past it were NOT fetched.")
+        warnings += report.get("uncovered", [])
 
     # Anything we didn't see this pass is gone from the feed: sold or delisted.
-    if seen_vins:
+    # Judge only the conditions actually swept: a skipped new-car sweep, or a
+    # sweep that errored out, says nothing about its listings.
+    swept = set()
+    if "used" in car_types and "used" not in failed_types:
+        swept |= {"used", "certified"}
+    if "new" in car_types and "new" not in failed_types:
+        swept.add("new")
+    if seen_vins and swept:
         qmarks = ",".join("?" * len(seen_vins))
+        cmarks = ",".join("?" * len(swept))
         conn.execute(
-            f"UPDATE listings SET active=0 WHERE active=1 AND vin NOT IN ({qmarks})",
-            list(seen_vins))
+            f"UPDATE listings SET active=0 WHERE active=1 AND condition IN ({cmarks}) "
+            f"AND vin NOT IN ({qmarks})",
+            list(swept) + list(seen_vins))
     calls = db.calls_this_month(conn) - calls_before
     note = "; ".join(errors + warnings) or None
     conn.execute("INSERT INTO refreshes VALUES (?,?,?,?,?,?,?)",
                  (now, datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                   len(seen_vins), new_n, drop_n, calls, note))
     return {"seen": len(seen_vins), "new": new_n, "price_drops": drop_n,
-            "calls": calls, "errors": errors, "warnings": warnings}
+            "calls": calls, "errors": errors, "warnings": warnings,
+            "splits": splits, "new_swept": include_new}
 
 
 HISTORY_CACHE_DAYS = 7

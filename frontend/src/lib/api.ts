@@ -11,6 +11,7 @@ export interface Listing {
 	trim: string | null;
 	powertrain: 'HEV' | 'PHEV' | null;
 	body_type: string | null;
+	condition: 'new' | 'certified' | 'used' | null;
 	price: number | null;
 	miles: number | null;
 	exterior_color: string | null;
@@ -81,6 +82,9 @@ export interface Stats {
 	active: number;
 	hev: number;
 	phev: number;
+	new_cars: number;
+	certified: number;
+	used: number;
 	new_7d: number;
 	price_changes_7d: number;
 	models: ModelStat[];
@@ -108,11 +112,11 @@ export const api = {
 	vinHistory: (vin: string) =>
 		get<{ vin: string; cached: boolean; stints: HistoryStint[] }>(`/vin-history/${vin}`),
 	history: (vin: string) => get<{ history: { seen_at: string; price: number }[] }>(`/history/${vin}`),
-	startRefresh: async (password: string) => {
+	startRefresh: async (password: string, includeNew = false) => {
 		const r = await fetch(`${BASE}/refresh`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ password })
+			body: JSON.stringify({ password, include_new: includeNew })
 		});
 		if (r.status === 403) throw new Error('wrong-password');
 		return r.json();

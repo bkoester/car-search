@@ -1,7 +1,7 @@
 # car-search
 
-Tracker for used hybrid (HEV) and plug-in hybrid (PHEV) sedan-class cars within
-100 miles of Ann Arbor. Pulls listings from the Marketcheck API, enriches each
+Tracker for new, certified and used hybrid (HEV) and plug-in hybrid (PHEV)
+sedan-class cars within 100 miles of Ann Arbor. Pulls listings from the Marketcheck API, enriches each
 model-year with NHTSA safety ratings / complaint & recall counts and EPA fuel
 economy (MPG, electric range), and serves a sortable table + map in the shared
 terminal-data design.
@@ -48,11 +48,30 @@ whatever is in their index *today*, and records age out over time — these
 histories reach back years, so a plain overwrite would silently drop the
 oldest and most interesting records. The whole DB goes to S3 nightly.
 
+## Sweeps and the 500-row ceiling
+
+Listings are pulled one query per (`car_type`, powertrain): `used` on every
+refresh, `new` **only on request** — `refresh --new` on the CLI or the
+"+ new cars" checkbox on the UI's refresh button. It is never scheduled: new
+inventory moves slowly and that sweep is ~2× the used one. Certified (CPO) cars are **not** a third query: Marketcheck files them
+under `car_type=used` with `is_certified=true`, so they arrive free and are
+labelled `condition=certified`. Each listing carries `condition` =
+new | certified | used, filterable in the UI and via `/api/listings?condition=`.
+
+The free tier refuses to page past row 500, and new HEVs alone match ~850
+locally (Toyota 534, Camry 424). Any query that exceeds the cap is split along
+facets — make, then model, then year — using the counts Marketcheck returns
+on the first page, so a split costs exactly one extra call. Delisting
+(`active=0`) is judged only for the conditions actually swept in that pass.
+The host timer runs the plain `refresh`, so it never touches new cars.
+
 ## Budget
 
-Every Marketcheck call is recorded in the `api_calls` table; a refresh is ~16
-calls and refuses to start past `CAR_SEARCH_BUDGET` (default 450/mo of the
-500-call cap). The UI shows the month's spend.
+Every Marketcheck call is recorded in the `api_calls` table; a used-only
+refresh is ~13 calls, one that includes new is ~40, and a refresh refuses to
+start past `CAR_SEARCH_BUDGET` (default 450/mo of the 500-call cap). The
+every-2-day timer alone is ~195/mo, leaving ~6 manual new-car sweeps of
+headroom. The UI shows the month's spend.
 
 ## Run locally
 

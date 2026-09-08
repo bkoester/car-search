@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS listings (
     year INTEGER, make TEXT, model TEXT, trim TEXT,
     powertrain TEXT,               -- HEV | PHEV
     body_type TEXT,
+    condition TEXT,                -- new | certified | used (Marketcheck
+                                   -- inventory_type, certified via is_certified)
     price INTEGER, miles INTEGER,
     exterior_color TEXT,
     features TEXT,                 -- JSON array from build/options
@@ -114,6 +116,11 @@ def init(path: str | None = None):
                          ("carfax_clean_title", "INTEGER"), ("dom", "INTEGER")):
             if col not in have:
                 conn.execute(f"ALTER TABLE listings ADD COLUMN {col} {typ}")
+        if "condition" not in have:
+            conn.execute("ALTER TABLE listings ADD COLUMN condition TEXT")
+            # Every row before this column existed came from a car_type=used
+            # sweep; the next refresh promotes the certified ones.
+            conn.execute("UPDATE listings SET condition='used'")
         va_have = {r[1] for r in conn.execute("PRAGMA table_info(vinaudit_reports)")}
         if "raw" not in va_have:
             conn.execute("ALTER TABLE vinaudit_reports ADD COLUMN raw TEXT")

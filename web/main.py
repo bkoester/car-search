@@ -76,6 +76,7 @@ LISTING_SORTS = {
 @app.get("/api/listings")
 def listings(
     powertrain: Optional[str] = None,          # HEV | PHEV
+    condition: Optional[str] = None,           # new | certified | used
     model: Optional[str] = None,               # "Toyota Prius" make+model
     year_min: int = Query(0), year_max: int = Query(9999),
     price_min: int = Query(0), price_max: int = Query(10**7),
@@ -91,6 +92,8 @@ def listings(
         where.append("l.active=1")
     if powertrain in ("HEV", "PHEV"):
         where.append("l.powertrain=?"); args.append(powertrain)
+    if condition in ("new", "certified", "used"):
+        where.append("l.condition=?"); args.append(condition)
     if model:
         where.append("(l.make || ' ' || l.model)=?"); args.append(model)
     where.append("COALESCE(l.year,0) BETWEEN ? AND ?"); args += [year_min, year_max]
@@ -117,7 +120,9 @@ def listings(
 def stats() -> dict[str, Any]:
     with _connect() as conn:
         totals = conn.execute("""
-            SELECT COUNT(*) n, SUM(powertrain='PHEV') phev, SUM(powertrain='HEV') hev
+            SELECT COUNT(*) n, SUM(powertrain='PHEV') phev, SUM(powertrain='HEV') hev,
+                   SUM(condition='new') new_cars, SUM(condition='certified') certified,
+                   SUM(condition='used') used
             FROM listings WHERE active=1""").fetchone()
         models = [dict(r) for r in conn.execute("""
             SELECT make || ' ' || model AS model, powertrain, COUNT(*) n,
@@ -139,6 +144,8 @@ def stats() -> dict[str, Any]:
         va_used = vinaudit.calls_used(conn)
     return {
         "active": totals["n"], "hev": totals["hev"], "phev": totals["phev"],
+        "new_cars": totals["new_cars"] or 0, "certified": totals["certified"] or 0,
+        "used": totals["used"] or 0,
         "new_7d": new_7d, "price_changes_7d": drops_7d,
         "models": models,
         "last_refresh": dict(last) if last else None,
@@ -192,11 +199,11 @@ def history(vin: str) -> dict[str, Any]:
 _refresh_state = {"running": False, "last_result": None, "last_error": None}
 
 
-def _run_refresh():
+def _run_refresh(include_new: bool = False):
     try:
         csdb.init(DB_PATH)
         with csdb.connect(DB_PATH) as conn:
-            stats = fetch.refresh(conn)
+            stats = fetch.refresh(conn, include_new=include_new)
             enrich.enrich_missing(conn)
         _refresh_state["last_result"] = {
             **stats, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
@@ -209,6 +216,7 @@ def _run_refresh():
 
 class RefreshBody(BaseModel):
     password: str = ""
+    include_new: bool = False   # also sweep new cars (~26 extra calls); opt-in only
 
 
 @app.post("/api/refresh")
@@ -227,7 +235,7 @@ def start_refresh(body: RefreshBody) -> Any:
     if _refresh_state["running"]:
         return {"started": False, "reason": "already running"}
     _refresh_state["running"] = True
-    threading.Thread(target=_run_refresh, daemon=True).start()
+    threading.Thread(target=_run_refresh, args=(body.include_new,), daemon=True).start()
     return {"started": True}
 
 
