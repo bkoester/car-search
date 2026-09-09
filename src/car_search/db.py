@@ -84,6 +84,30 @@ CREATE TABLE IF NOT EXISTS api_calls (
     ok INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS bulletins (
+    nhtsa_id INTEGER,              -- -> https://static.nhtsa.gov/odi/tsbs/<yr>/MC-<id>-9999.pdf
+    tsb_id TEXT,                   -- manufacturer's own bulletin number
+    comm_type TEXT,                -- Service Bulletin/Repair Instructions | Service Campaign |
+                                   -- Warranty Program/Extension | Emissions | Over The Air | Other
+    make TEXT NOT NULL, model TEXT NOT NULL,   -- NHTSA's spelling, upper-cased
+    model_key TEXT NOT NULL,       -- first word of model; joins to listings (see bulletins.model_key)
+    year INTEGER,                  -- NULL when NHTSA says 9999 / all years
+    components TEXT,               -- JSON array of NHTSA component names
+    summary TEXT,
+    comm_date TEXT,                -- YYYYMMDD the manufacturer issued it
+    pdf_url TEXT,
+    coolant_loop INTEGER NOT NULL DEFAULT 0,   -- mentions inverter/PCU/battery coolant
+    hv_battery INTEGER NOT NULL DEFAULT 0,     -- mentions the high-voltage battery / drive motor
+    warranty INTEGER NOT NULL DEFAULT 0,       -- comm_type is a warranty program/extension
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (nhtsa_id, make, model, year)
+);
+CREATE INDEX IF NOT EXISTS idx_bulletins_model ON bulletins(make, model_key, year);
+
+CREATE TABLE IF NOT EXISTS meta (          -- small key/value store (bulletins_fetched_at, ...)
+    key TEXT PRIMARY KEY, value TEXT
+);
+
 CREATE TABLE IF NOT EXISTS refreshes (
     started_at TEXT NOT NULL,
     finished_at TEXT,

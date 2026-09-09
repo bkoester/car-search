@@ -37,6 +37,33 @@ reference dark palette (validated colourblind-safe on this surface); with
 colour-by-model the eight most common of the chosen models get a hue and the
 rest fold into "Other".
 
+## Bulletins, warranty extensions and "ask the dealer" (free)
+
+Every defect-related communication a manufacturer sends its dealers —
+technical service bulletins, service campaigns, warranty extensions — is filed
+with NHTSA and republished as tab-separated flat files
+(`static.nhtsa.gov/odi/ffdd/tsbs/TSBS_RECEIVED_<span>.zip`, five-year spans,
+daily). `bulletins.py` streams the spans in `CAR_SEARCH_TSB_SPANS` (default
+2015→today) straight out of the zip, keeps rows whose make + model first word
+match something in `listings` (battery-electric variants like NIRO EV
+dropped), folds NHTSA's one-row-per-component into one row per document ×
+model-year, and flags summaries that mention the **hybrid coolant loop**
+(inverter / PCU / battery coolant), the **high-voltage battery**, or are a
+**Warranty Program/Extension**. Keyless and free, so `refresh` re-reads it
+whenever it is older than `CAR_SEARCH_TSB_DAYS` (7); `python -m car_search.cli
+bulletins` forces it. The listings table shows a per-row count with the flagged
+number highlighted; the expanded row lists flagged bulletins first (toggle to
+all) with a `pdf ↗` link that goes through `/api/bulletin-pdf/{id}`, which finds
+the real file name on static.nhtsa.gov (the suffix varies) and caches it.
+
+`data/reference.json` is the hand-curated companion: per make, the hybrid-
+specific service items to ask a dealer about (inverter coolant interval,
+battery cooling intake, DCT/eCVT fluid…) with the exact question to ask and
+whether the figure came from the manufacturer's own guide (`official`) or
+dealer/owner sources (`reported` → verify in the model-year manual), plus the
+warranty terms and their sources. Served by `/api/reference/{vin}`; shown under
+the bulletins in the expanded row.
+
 ## Title history (NMVTIS via VinAudit) — optional
 
 `/api/title-check/{vin}` pulls federal NMVTIS title data through VinAudit:
@@ -57,6 +84,7 @@ are never cached.
 | `vin_history` | Marketcheck market history per VIN | **merge-only** — refetched after 7 days, merged into what's held, never replaced; verbatim response in `raw` |
 | `vinaudit_reports` | paid NMVTIS reports | cached forever, verbatim response in `raw` |
 | `ratings` | NHTSA + EPA per model-year | cached forever (never changes) |
+| `bulletins` | NHTSA manufacturer communications for tracked make/models | replaced on each re-read (weekly) |
 
 `vin_history` merges rather than overwrites because Marketcheck returns
 whatever is in their index *today*, and records age out over time — these

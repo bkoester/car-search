@@ -22,12 +22,13 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, Query
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from car_search import db as csdb
-from car_search import enrich, fetch, vinaudit
+from car_search import bulletins, enrich, fetch, reference, vinaudit
 
 DB_PATH = os.environ.get("CAR_SEARCH_DB", "/data/car_search.db")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "build"
@@ -102,7 +103,14 @@ def listings(
     where.append("COALESCE(l.distance_mi,0) <= ?"); args.append(distance_max)
     sql = f"""
         SELECT l.*, r.nhtsa_overall, r.complaints, r.recalls,
-               r.epa_combined_mpg, r.epa_type, r.epa_electric_range
+               r.epa_combined_mpg, r.epa_type, r.epa_electric_range,
+               (SELECT COUNT(DISTINCT b.nhtsa_id) FROM bulletins b WHERE b.make=UPPER(l.make)
+                  AND b.model_key=UPPER(SUBSTR(l.model, 1, INSTR(l.model || ' ', ' ') - 1))
+                  AND (b.year=l.year OR b.year IS NULL)) AS tsb_n,
+               (SELECT COUNT(DISTINCT b.nhtsa_id) FROM bulletins b WHERE b.make=UPPER(l.make)
+                  AND b.model_key=UPPER(SUBSTR(l.model, 1, INSTR(l.model || ' ', ' ') - 1))
+                  AND (b.year=l.year OR b.year IS NULL)
+                  AND (b.coolant_loop OR b.hv_battery OR b.warranty)) AS tsb_flagged
         FROM listings l
         LEFT JOIN ratings r ON r.year=l.year AND r.make=l.make AND r.model=l.model
              AND r.powertrain = COALESCE(l.powertrain,'')
@@ -114,6 +122,38 @@ def listings(
     for r in rows:
         r["features"] = json.loads(r["features"]) if r.get("features") else []
     return {"count": len(rows), "listings": rows}
+
+
+@app.get("/api/bulletins/{vin}")
+def listing_bulletins(vin: str) -> dict[str, Any]:
+    """NHTSA manufacturer communications for this listing's make/model/year,
+    flagged (coolant loop, HV battery, warranty extension) first."""
+    with _connect() as conn:
+        rows = bulletins.for_listing(conn, vin)
+        meta = conn.execute("SELECT value FROM meta WHERE key='bulletins_fetched_at'").fetchone()
+    return {"vin": vin, "count": len(rows), "fetched_at": meta[0] if meta else None,
+            "bulletins": rows}
+
+
+@app.get("/api/bulletin-pdf/{nhtsa_id}")
+def bulletin_pdf(nhtsa_id: int) -> Any:
+    """Redirect to the bulletin's PDF on static.nhtsa.gov, resolving the
+    inconsistent file name on first use (see bulletins.resolve_pdf)."""
+    with _connect() as conn:
+        url = bulletins.resolve_pdf(conn, nhtsa_id)
+    if not url:
+        return Response(status_code=404, content="NHTSA has not posted a PDF for this document")
+    return RedirectResponse(url, status_code=302)
+
+
+@app.get("/api/reference/{vin}")
+def listing_reference(vin: str) -> Any:
+    """Curated hybrid maintenance items + warranty terms for this listing's make."""
+    with _connect() as conn:
+        l = conn.execute("SELECT make, model FROM listings WHERE vin=?", (vin,)).fetchone()
+    if not l:
+        return Response(status_code=404, content="unknown vin")
+    return reference.for_vehicle(l["make"], l["model"])
 
 
 @app.get("/api/plot")

@@ -1,0 +1,136 @@
+{
+  "_about": "Curated per-make reference for the listing detail panel: hybrid-specific maintenance items to ask a dealer about, and warranty terms. Keyed by make (upper-case); an optional 'MAKE:MODELKEY' entry overrides/extends the make. 'confidence' is 'official' when the figure was read from the manufacturer's own guide (source given), 'reported' when it comes from dealer/owner sources and should be checked against the model-year owner's manual.",
+  "TOYOTA": {
+    "maintenance": [
+      {"item": "Inverter coolant", "interval": "Initial replacement at 150,000 mi / 180 months, then every 50,000 mi / 60 months", "ask": "Ask for the invoice line naming 'inverter coolant' (separate from engine coolant) and the date/mileage. On a car past 150k that has never had it, budget for it.", "confidence": "official", "source": "2024 Prius Prime Warranty & Maintenance Guide (same schedule across current Toyota hybrids)"},
+      {"item": "Engine coolant", "interval": "Initial replacement at 100,000 mi / 120 months, then every 50,000 mi / 60 months", "ask": "Confirm Toyota Super Long-Life Coolant was used; a generic coolant voids the long interval.", "confidence": "official", "source": "2024 Prius Prime Warranty & Maintenance Guide"},
+      {"item": "Engine/inverter coolant inspection", "interval": "Every 30,000 mi / 36 months (level, condition, freeze point)", "ask": "Should appear on 30k/60k/90k service records.", "confidence": "official", "source": "2024 Prius Prime Warranty & Maintenance Guide"},
+      {"item": "Hybrid battery cooling intake filter/vent", "interval": "Inspect and clean when dirty (rear-seat or trunk intake on most Toyota hybrids)", "ask": "Ask whether the traction-battery cooling intake filter was cleaned/replaced; a clogged one runs the battery hot.", "confidence": "reported", "source": "Toyota owner's manuals (model-specific); owner forums"},
+      {"item": "Transaxle (eCVT) fluid", "interval": "Not on the normal schedule; replace only under severe use (towing/heavy loads)", "ask": "If it was changed, confirm Toyota WS fluid.", "confidence": "official", "source": "2024 Prius Prime Warranty & Maintenance Guide"}
+    ],
+    "warranty": {
+      "Hybrid battery": "10 years / 150,000 mi (2020+ model years; 8 yr / 100,000 mi for 2019 and earlier)",
+      "Hybrid system components": "8 years / 100,000 mi (inverter, motor, ECU, etc.)",
+      "Powertrain": "5 years / 60,000 mi",
+      "Basic": "3 years / 36,000 mi",
+      "Emissions (federal 8/80 parts)": "8 years / 80,000 mi on listed components"
+    },
+    "sources": [
+      {"label": "Toyota warranty & maintenance guides by model/year", "url": "https://www.toyota.com/owners/warranty-owners-manuals/"},
+      {"label": "2024 Prius Prime Warranty & Maintenance Guide (PDF)", "url": "https://www.toyota.com/content/dam/toyota/brochures/pdf/2024/T-MMS-24PriusPrime.pdf"}
+    ],
+    "notes": ["Warranty is transferable to later owners; the clock starts at the original in-service date."]
+  },
+  "LEXUS": {
+    "maintenance": [
+      {"item": "Inverter coolant", "interval": "Initial replacement at 150,000 mi / 180 months, then every 50,000 mi / 60 months", "ask": "Ask for the invoice line naming 'inverter coolant' and its date/mileage.", "confidence": "reported", "source": "Same hybrid system and schedule as Toyota; confirm in the model-year Lexus Warranty & Services Guide"},
+      {"item": "Engine coolant", "interval": "Initial replacement at 100,000 mi / 120 months, then every 50,000 mi / 60 months", "ask": "Confirm Toyota/Lexus Super Long-Life Coolant was used.", "confidence": "reported", "source": "Lexus Warranty & Services Guide"}
+    ],
+    "warranty": {
+      "Hybrid battery": "10 years / 150,000 mi (2020+ model years)",
+      "Hybrid system components": "8 years / 100,000 mi",
+      "Powertrain": "6 years / 70,000 mi",
+      "Basic": "4 years / 50,000 mi"
+    },
+    "sources": [{"label": "Lexus owner's manuals & warranty guides", "url": "https://drivers.lexus.com/lexusdrivers/service/manuals"}],
+    "notes": []
+  },
+  "HONDA": {
+    "maintenance": [
+      {"item": "Power control unit (PCU) coolant", "interval": "Not shown as its own Maintenance Minder code; owners report it done with the engine coolant at roughly 100,000 mi / 10 years", "ask": "Ask specifically whether the PCU (hybrid) coolant loop was drained and refilled, not just the engine loop; it needs a scan-tool bleed on many years.", "confidence": "reported", "source": "Honda Maintenance Minder; DriveAccord owner forums"},
+      {"item": "Engine coolant", "interval": "Maintenance Minder sub-item 5; typically about 100,000 mi / 10 years, then every 5 years", "ask": "Look for Minder code 5 on the service record.", "confidence": "reported", "source": "Honda Maintenance Minder codes"},
+      {"item": "Hybrid battery cooling intake", "interval": "Inspect/clean when dirty (rear seat area)", "ask": "Ask whether the IPU/battery cooling intake was cleaned.", "confidence": "reported", "source": "Owner's manual"}
+    ],
+    "warranty": {
+      "Hybrid battery": "8 years / 100,000 mi",
+      "Hybrid (IMA/i-MMD) components": "8 years / 100,000 mi",
+      "Powertrain": "5 years / 60,000 mi",
+      "Basic": "3 years / 36,000 mi"
+    },
+    "sources": [{"label": "Honda owner's manuals & warranty", "url": "https://owners.honda.com/vehicles/information/"}],
+    "notes": ["Honda uses a Maintenance Minder rather than fixed mileage tables; ask for the codes that were serviced."]
+  },
+  "FORD": {
+    "maintenance": [
+      {"item": "Motor/electronics (hybrid) coolant", "interval": "Initial replacement at 6 years / 100,000 mi, then every 3 years / 50,000 mi (Fusion Hybrid/Energi schedule)", "ask": "Ask whether the motor/electronics cooling loop was replaced, not just engine coolant; the two are separate systems.", "confidence": "official", "source": "2013 Fusion Energi / Fusion Hybrid Owner's Manual, Scheduled Maintenance"},
+      {"item": "Engine coolant", "interval": "Initial replacement at 6 years / 100,000 mi, then every 3 years / 50,000 mi", "ask": "Confirm Motorcraft Orange (or the specified) coolant.", "confidence": "official", "source": "2013 Fusion Energi / Fusion Hybrid Owner's Manual"},
+      {"item": "Motor/electronics cooling system inspection", "interval": "Every scheduled service (strength and hoses)", "ask": "Should appear on every service record.", "confidence": "official", "source": "Ford Owner's Manual"}
+    ],
+    "warranty": {
+      "Hybrid battery": "8 years / 100,000 mi",
+      "Hybrid unique components": "8 years / 100,000 mi",
+      "Powertrain": "5 years / 60,000 mi",
+      "Basic": "3 years / 36,000 mi"
+    },
+    "sources": [{"label": "Ford owner's manuals (scheduled maintenance)", "url": "https://www.ford.com/support/owner-manuals/"}],
+    "notes": ["Confirm the interval in the specific model-year manual; Escape PHEV and C-Max schedules are similar but not identical."]
+  },
+  "LINCOLN": {
+    "maintenance": [
+      {"item": "Motor/electronics (hybrid) coolant", "interval": "Initial replacement at 6 years / 100,000 mi, then every 3 years / 50,000 mi (MKZ Hybrid shares the Fusion Hybrid schedule)", "ask": "Ask whether the motor/electronics cooling loop was replaced, not just engine coolant.", "confidence": "reported", "source": "Ford/Lincoln owner's manuals"}
+    ],
+    "warranty": {"Hybrid battery": "8 years / 100,000 mi", "Powertrain": "6 years / 70,000 mi", "Basic": "4 years / 50,000 mi"},
+    "sources": [{"label": "Lincoln owner's manuals", "url": "https://www.lincoln.com/support/owner-manuals/"}],
+    "notes": []
+  },
+  "HYUNDAI": {
+    "maintenance": [
+      {"item": "Inverter (hybrid) coolant", "interval": "Inspect at each 15,000–30,000 mi service; replacement interval is model-year specific — check the owner's manual schedule", "ask": "Ask whether the inverter coolant has ever been replaced and when; it is a separate loop from the engine coolant and takes Hyundai's hybrid-specific coolant.", "confidence": "reported", "source": "Hyundai dealer-published schedules; verify in the model-year owner's manual"},
+      {"item": "Hybrid battery cooling duct / filter", "interval": "Inspect and clean regularly (owner reports 15,000–20,000 mi)", "ask": "Ask whether the high-voltage battery cooling intake was cleaned.", "confidence": "reported", "source": "Hyundai dealer-published schedules"},
+      {"item": "Dual-clutch transmission fluid", "interval": "Inspect at 60,000 mi; replace per owner's manual", "ask": "Hybrids use a 6-speed DCT, not an eCVT; ask whether DCT fluid was serviced.", "confidence": "reported", "source": "Hyundai dealer-published schedules"}
+    ],
+    "warranty": {
+      "Hybrid battery": "10 years / 100,000 mi, original owner (guaranteed to 70% capacity); 5 yr / 60,000 mi for later owners",
+      "Hybrid system components": "10 years / 100,000 mi, original owner",
+      "Powertrain": "10 years / 100,000 mi original owner; 5 yr / 60,000 mi subsequent owners",
+      "Basic": "5 years / 60,000 mi"
+    },
+    "sources": [{"label": "Hyundai owner's manuals", "url": "https://owners.hyundaiusa.com/us/en/resources/manuals-warranties.html"}],
+    "notes": ["Most of Hyundai's long coverage is for the ORIGINAL owner only — a used buyer gets the shorter terms."]
+  },
+  "KIA": {
+    "maintenance": [
+      {"item": "Inverter (hybrid) coolant", "interval": "Inspect at each scheduled service; replacement interval is model-year specific — check the owner's manual schedule", "ask": "Ask whether the inverter coolant has ever been replaced and when; separate loop from engine coolant. Kia issued inverter-coolant flush bulletins for some Niro variants — see the bulletins list.", "confidence": "reported", "source": "Kia owner's manuals; NHTSA bulletins"},
+      {"item": "Hybrid battery cooling duct / filter", "interval": "Inspect and clean regularly", "ask": "Ask whether the high-voltage battery cooling intake was cleaned.", "confidence": "reported", "source": "Kia owner's manuals"},
+      {"item": "Dual-clutch transmission fluid", "interval": "Inspect at 60,000 mi; replace per owner's manual", "ask": "Ask whether DCT fluid was serviced.", "confidence": "reported", "source": "Kia dealer-published schedules"}
+    ],
+    "warranty": {
+      "Hybrid battery": "10 years / 100,000 mi, original owner; 5 yr / 60,000 mi for later owners",
+      "Hybrid system components": "10 years / 100,000 mi, original owner",
+      "Powertrain": "10 years / 100,000 mi original owner; 5 yr / 60,000 mi subsequent owners",
+      "Basic": "5 years / 60,000 mi"
+    },
+    "sources": [{"label": "Kia owner's manuals & warranty", "url": "https://owners.kia.com/us/en/warranty.html"}],
+    "notes": ["Most of Kia's long coverage is for the ORIGINAL owner only — a used buyer gets the shorter terms."]
+  },
+  "BMW": {
+    "maintenance": [
+      {"item": "High-voltage battery / electronics coolant", "interval": "No fixed mileage interval; Condition Based Service flags it, and the loop is inspected at each service", "ask": "Ask for the CBS service history printout and whether the HV cooling circuit was ever opened or refilled.", "confidence": "reported", "source": "BMW Condition Based Service; dealer-published guides"},
+      {"item": "Engine coolant", "interval": "Lifetime fill under CBS; replaced only on repair", "ask": "Confirm nothing was topped up with non-BMW coolant.", "confidence": "reported", "source": "BMW service guides"}
+    ],
+    "warranty": {
+      "High-voltage battery": "8 years / 80,000 mi",
+      "Hybrid components": "8 years / 80,000 mi",
+      "Basic (incl. powertrain)": "4 years / 50,000 mi",
+      "Maintenance": "3 years / 36,000 mi included on new cars"
+    },
+    "sources": [{"label": "BMW warranty overview", "url": "https://www.bmwusa.com/explore/bmw-value/warranty.html"}],
+    "notes": ["Several 330e model years carry NHTSA-filed warranty extensions (HV battery temperature sensors, brake vacuum pump) — see the bulletins list."]
+  },
+  "CHEVROLET": {
+    "maintenance": [
+      {"item": "Drive motor battery / power electronics coolant", "interval": "Volt: inspect every service; replace at 150,000 mi / 5 years per GM schedule — confirm in the owner's manual", "ask": "Ask whether the battery and power-electronics coolant loops (three separate loops on the Volt) were serviced.", "confidence": "reported", "source": "GM owner's manuals; Volt owner forums"}
+    ],
+    "warranty": {"Hybrid/EV battery": "8 years / 100,000 mi", "Powertrain": "5 years / 60,000 mi", "Basic": "3 years / 36,000 mi"},
+    "sources": [{"label": "Chevrolet owner's manuals", "url": "https://www.chevrolet.com/support/owner-manuals"}],
+    "notes": []
+  },
+  "_default": {
+    "maintenance": [
+      {"item": "Hybrid / inverter coolant", "interval": "Separate from engine coolant on nearly every hybrid; interval is manufacturer-specific", "ask": "Ask whether the hybrid/inverter/battery coolant loop has ever been replaced, and for the invoice line naming it.", "confidence": "reported", "source": "General"}
+    ],
+    "warranty": {"Hybrid battery": "Federal minimum 8 years / 80,000 mi (10 yr / 150,000 mi in CARB states); check the maker's booklet"},
+    "sources": [],
+    "notes": ["No curated entry for this make yet — figures above are the federal minimums."]
+  }
+}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type HistoryStint, type Listing, type Stats, type TitleReport } from '$lib/api';
+  import { api, type Bulletin, type HistoryStint, type Listing, type Reference, type Stats, type TitleReport } from '$lib/api';
   import StatCard from '$lib/components/StatCard.svelte';
 
   let stats = $state<Stats | null>(null);
@@ -27,6 +27,12 @@
   let history = $state<Record<string, { seen_at: string; price: number }[]>>({});
   let vinHist = $state<Record<string, HistoryStint[] | 'loading' | 'error'>>({});
   let titleRep = $state<Record<string, TitleReport | 'loading' | 'error' | 'budget' | 'not-configured'>>({});
+  let tsbs = $state<Record<string, { fetched_at: string | null; bulletins: Bulletin[] } | 'loading' | 'error'>>({});
+  let tsbAll = $state<Record<string, boolean>>({});   // per-VIN "show all" toggle
+  let refs = $state<Record<string, Reference | 'loading' | 'error'>>({});
+  const tsbDate = (d: string | null) => (d && d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}` : '—');
+  const tsbType = (t: string) =>
+    /warranty/i.test(t) ? 'warranty' : /campaign/i.test(t) ? 'campaign' : /over the air/i.test(t) ? 'OTA' : /emission/i.test(t) ? 'emissions' : /other/i.test(t) ? 'other' : 'TSB';
 
   async function loadTitleCheck(vin: string, ev: Event) {
     ev.stopPropagation();
@@ -104,8 +110,18 @@
 
   async function toggle(vin: string) {
     expanded = expanded === vin ? null : vin;
-    if (expanded && !history[vin]) {
+    if (!expanded) return;
+    if (!history[vin]) {
       try { history[vin] = (await api.history(vin)).history; } catch { history[vin] = []; }
+    }
+    // Free, local data: load bulletins + the dealer-question reference on expand.
+    if (!tsbs[vin]) {
+      tsbs[vin] = 'loading';
+      try { const r = await api.bulletins(vin); tsbs[vin] = { fetched_at: r.fetched_at, bulletins: r.bulletins }; } catch { tsbs[vin] = 'error'; }
+    }
+    if (!refs[vin]) {
+      refs[vin] = 'loading';
+      try { refs[vin] = await api.reference(vin); } catch { refs[vin] = 'error'; }
     }
   }
 
@@ -283,6 +299,7 @@
           <th onclick={() => sortBy('stars')}>nhtsa</th>
           <th>recalls</th>
           <th onclick={() => sortBy('dom')} title="days on market">dom</th>
+          <th onclick={() => sortBy('tsb_flagged')} title="NHTSA bulletins for this model-year · flagged = coolant loop / HV battery / warranty extension">tsb</th>
           <th onclick={() => sortBy('distance_mi')}>dist</th>
           <th>dealer</th>
         </tr>
@@ -302,12 +319,13 @@
             <td class="stars">{l.nhtsa_overall ? '★'.repeat(Number(l.nhtsa_overall)) : '—'}</td>
             <td>{l.recalls ?? '—'}</td>
             <td>{l.dom ?? '—'}</td>
+            <td class="tsb-cell">{#if l.tsb_n}<span class:flag={l.tsb_flagged > 0}>{l.tsb_n}</span>{#if l.tsb_flagged}<span class="flag-n">{l.tsb_flagged}⚑</span>{/if}{:else}—{/if}</td>
             <td>{l.distance_mi != null ? Math.round(l.distance_mi) + ' mi' : '—'}</td>
             <td class="muted dealer">{l.dealer_name} · {l.dealer_city}</td>
           </tr>
           {#if expanded === l.vin}
             <tr class="detail">
-              <td colspan="14">
+              <td colspan="15">
                 <div class="detail-grid">
                   {#if l.photo_url}<img src={l.photo_url} alt="{l.year} {l.make} {l.model}" />{/if}
                   <div>
@@ -325,6 +343,72 @@
                       <p class="price-hist">price: {history[l.vin].map((h) => money(h.price)).join(' → ')}</p>
                     {/if}
                     {#if l.complaints != null}<p class="muted">NHTSA complaints (model yr): {l.complaints}</p>{/if}
+
+                    <!-- NHTSA manufacturer communications: bulletins, campaigns, warranty extensions -->
+                    {#if tsbs[l.vin] === 'loading'}
+                      <p class="muted">loading bulletins…</p>
+                    {:else if tsbs[l.vin] === 'error'}
+                      <p class="error">bulletins unavailable</p>
+                    {:else if tsbs[l.vin]}
+                      {@const tb = tsbs[l.vin] as { fetched_at: string | null; bulletins: Bulletin[] }}
+                      {@const flagged = tb.bulletins.filter((b) => b.coolant_loop || b.hv_battery || b.warranty)}
+                      {@const shown = tsbAll[l.vin] ? tb.bulletins : flagged}
+                      <div class="bul">
+                        <p class="bul-head">
+                          <b>NHTSA bulletins for {l.year} {l.make} {l.model?.split(' ')[0]}</b>
+                          <span class="muted"> · {tb.bulletins.length} filed · {flagged.length} flagged (coolant loop / HV battery / warranty)</span>
+                          {#if tb.bulletins.length > flagged.length}
+                            <button class="link" onclick={(e) => { e.stopPropagation(); tsbAll[l.vin] = !tsbAll[l.vin]; }}>
+                              {tsbAll[l.vin] ? 'show flagged only' : `show all ${tb.bulletins.length}`}
+                            </button>
+                          {/if}
+                        </p>
+                        {#if tb.bulletins.length === 0}
+                          <p class="muted">none filed with NHTSA for this model-year (data since 2015).</p>
+                        {:else if shown.length === 0}
+                          <p class="muted">nothing flagged; {tb.bulletins.length} routine bulletins filed.</p>
+                        {/if}
+                        {#each shown as b (b.nhtsa_id)}
+                          <p class="bul-row">
+                            <span class="badge type {tsbType(b.comm_type)}">{tsbType(b.comm_type)}</span>
+                            {#if b.coolant_loop}<span class="badge flag">coolant loop</span>{/if}
+                            {#if b.hv_battery}<span class="badge flag">HV battery</span>{/if}
+                            <span class="muted">{tsbDate(b.comm_date)} · {b.tsb_id} · {b.models.join(', ')}</span>
+                            <span class="bul-sum">{b.summary.length > 260 ? b.summary.slice(0, 260) + '…' : b.summary}</span>
+                            {#if b.nhtsa_id}<a href="/api/bulletin-pdf/{b.nhtsa_id}" target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()}>pdf ↗</a>{/if}
+                          </p>
+                        {/each}
+                        {#if tb.fetched_at}<p class="muted src">source: NHTSA manufacturer communications · updated {tb.fetched_at.slice(0, 10)}</p>{/if}
+                      </div>
+                    {/if}
+
+                    <!-- Curated: what to ask the dealer + warranty terms -->
+                    {#if refs[l.vin] && refs[l.vin] !== 'loading' && refs[l.vin] !== 'error'}
+                      {@const ref = refs[l.vin] as Reference}
+                      <div class="ref">
+                        <p class="bul-head"><b>ask the dealer</b> <span class="muted">· hybrid-specific service items for {ref.make}{l.miles ? ` at ${fmt(l.miles)} mi` : ''}</span></p>
+                        {#each ref.maintenance as m}
+                          <p class="ref-row">
+                            <span class="ref-item">{m.item}</span>
+                            <span class="muted">{m.interval}</span>
+                            <span class="ref-ask">→ {m.ask}</span>
+                            <span class="badge dim" title={m.source ?? ''}>{'confidence' in m && (m as {confidence?: string}).confidence === 'official' ? 'official guide' : 'verify in manual'}</span>
+                          </p>
+                        {/each}
+                        <p class="bul-head"><b>warranty</b> <span class="muted">· from the original in-service date</span></p>
+                        <p class="ref-wty">
+                          {#each Object.entries(ref.warranty) as [k, v]}
+                            <span><span class="muted">{k}:</span> {v}</span>
+                          {/each}
+                        </p>
+                        {#each ref.notes as n}<p class="muted">{n}</p>{/each}
+                        {#if ref.sources.length}
+                          <p class="muted src">sources:
+                            {#each ref.sources as srcs}<a href={srcs.url} target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()}>{srcs.label} ↗</a> {/each}
+                          </p>
+                        {/if}
+                      </div>
+                    {/if}
                     {#if l.features.length}<p class="muted feats">{l.features.slice(0, 12).join(' · ')}</p>{/if}
                     {#if l.listing_url}<a href={l.listing_url} target="_blank" rel="noopener">open listing ↗</a>{/if}
                     {#if stats?.vinaudit_configured}
@@ -466,6 +550,23 @@
   .cond.new { color: var(--amber); border-color: var(--amber); }
   .cond.certified { color: var(--green); border-color: var(--green-dim); }
   .count-line { font-size: 11px; margin-bottom: 6px; }
+  .tsb-cell .flag { color: var(--amber); }
+  .tsb-cell .flag-n { color: var(--amber); font-size: 10px; margin-left: 3px; }
+  .bul, .ref { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); max-width: 900px; }
+  .bul-head { margin: 0 0 6px !important; }
+  .bul-head .link { background: none; border: 0; color: var(--cyan); font-family: var(--font-mono); font-size: 11px; cursor: pointer; margin-left: 8px; padding: 0; }
+  .bul-row { margin: 4px 0 !important; line-height: 1.5; }
+  .bul-sum { display: block; color: var(--text); }
+  .badge.type { color: var(--muted); border: 1px solid var(--border); }
+  .badge.type.warranty { color: var(--amber); border-color: var(--amber); }
+  .badge.type.campaign { color: var(--cyan); border-color: var(--cyan); }
+  .badge.flag { color: var(--amber); border: 1px solid var(--amber); }
+  .ref-row { margin: 5px 0 !important; line-height: 1.5; }
+  .ref-item { color: var(--text); font-weight: 500; margin-right: 8px; }
+  .ref-ask { display: block; color: var(--green); }
+  .ref-wty span { display: inline-block; margin-right: 14px; }
+  .src { font-size: 11px; }
+  .src a { color: var(--cyan); margin-right: 8px; }
   tr.detail td { background: var(--panel); white-space: normal; }
   .detail-grid { display: flex; gap: 14px; padding: 6px 2px; }
   .detail-grid img { width: 180px; border-radius: var(--radius-sm); object-fit: cover; }

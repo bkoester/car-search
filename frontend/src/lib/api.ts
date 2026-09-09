@@ -38,6 +38,33 @@ export interface Listing {
 	carfax_1_owner: number | null;
 	carfax_clean_title: number | null;
 	dom: number | null;
+	tsb_n: number;          // NHTSA manufacturer communications for this make/model/year
+	tsb_flagged: number;    // ...of which touch the coolant loop, HV battery, or a warranty extension
+}
+
+/** One NHTSA manufacturer communication (TSB / campaign / warranty extension). */
+export interface Bulletin {
+	nhtsa_id: number | null;
+	tsb_id: string;
+	comm_type: string;
+	models: string[];           // NHTSA model variants this document covers (NIRO, NIRO PHEV, ...)
+	year: number | null;
+	components: string[];
+	summary: string;
+	comm_date: string | null;   // YYYYMMDD
+	pdf_url: string;
+	coolant_loop: number;
+	hv_battery: number;
+	warranty: number;
+}
+
+/** Curated per-make reference: what to ask a dealer, and the warranty terms. */
+export interface Reference {
+	make: string;
+	maintenance: { item: string; interval: string; ask: string; source?: string }[];
+	warranty: Record<string, string>;
+	sources: { label: string; url: string }[];
+	notes: string[];
 }
 
 /** Compact row for the plots page — see /api/plot. */
@@ -119,6 +146,9 @@ export const api = {
 	stats: () => get<Stats>('/stats'),
 	listings: (qs: string) => get<{ count: number; listings: Listing[] }>(`/listings?${qs}`),
 	plot: () => get<{ count: number; listings: PlotRow[] }>('/plot'),
+	bulletins: (vin: string) =>
+		get<{ vin: string; count: number; fetched_at: string | null; bulletins: Bulletin[] }>(`/bulletins/${vin}`),
+	reference: (vin: string) => get<Reference>(`/reference/${vin}`),
 	titleCheck: async (vin: string) => {
 		const r = await fetch(`/api/title-check/${vin}`);
 		if (r.status === 501) throw new Error('not-configured');
