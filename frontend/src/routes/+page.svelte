@@ -166,6 +166,49 @@
   let markerLayer: any = null;
   let L: any = null;
 
+  // --- Map encoding: colour AND size follow price, so deals jump out ---------
+  // 'rel' (default): price vs the median of the same make+model+condition AND
+  // model year in the loaded set (widened to ±1 year, then any year, until
+  // there are 3 comparables — a 2012 Prius must not look like a deal next to
+  // 2024s) — a diverging scale (aqua = below median, gray = about the median,
+  // orange = above). 'abs': percentile of raw price in the visible set,
+  // a sequential one-hue ramp, light = cheap. Both: cheaper => bigger dot.
+  // Hues are the dataviz reference palette (validated on this dark surface).
+  let mapColor = $state<'rel' | 'abs'>('rel');
+  const REL_STEPS: [number, string, string][] = [   // [upper bound of (price-med)/med, colour, label]
+    [-0.15, '#199e70', '≥15% below'], [-0.05, '#7cc7a8', '5–15% below'], [0.05, '#8a938a', 'about median'],
+    [0.15, '#e8a07a', '5–15% above'], [Infinity, '#d95926', '≥15% above']
+  ];
+  const ABS_STEPS = ['#cde2fb', '#9ec5f4', '#6da7ec', '#3987e5', '#1c5cab'];   // cheapest → priciest
+  const NO_PRICE = '#5E6B5E';
+  const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  type Comparable = { med: number; n: number; span: string };
+  function comparables(l: Listing, byKey: Map<string, { year: number | null; price: number }[]>): Comparable | null {
+    const pool = byKey.get(`${l.make}|${l.model}|${l.condition}`) ?? [];
+    const y = l.year ?? 0;
+    for (const [tol, span] of [[0, `${y}`], [1, `${y - 1}–${y + 1}`], [Infinity, 'any year']] as [number, string][]) {
+      const v = pool.filter((r) => Math.abs((r.year ?? 0) - y) <= tol).map((r) => r.price);
+      if (v.length >= 3) return { med: median(v), n: v.length, span };
+    }
+    return null;
+  }
+  function priceEncoding(l: Listing, byKey: Map<string, { year: number | null; price: number }[]>, sortedPrices: number[]) {
+    if (!l.price) return { color: NO_PRICE, radius: 3, note: 'no price', deal: 0 };
+    if (mapColor === 'abs') {
+      const pct = sortedPrices.findIndex((v) => v >= l.price!) / Math.max(1, sortedPrices.length - 1);
+      const color = ABS_STEPS[Math.min(4, Math.floor(pct * 5))];
+      return { color, radius: 4 + 5 * (1 - pct), note: `${Math.round(pct * 100)}th percentile of ${sortedPrices.length} priced`, deal: 1 - pct };
+    }
+    const g = comparables(l, byKey);
+    if (!g) return { color: '#8a938a', radius: 5, note: 'fewer than 3 comparable listings', deal: 0 };
+    const rel = (l.price - g.med) / g.med;
+    const step = REL_STEPS.find(([hi]) => rel < hi) ?? REL_STEPS[REL_STEPS.length - 1];
+    const deal = Math.max(0, Math.min(1, -rel / 0.25));   // 25% under median = biggest dot
+    const pct = Math.abs(Math.round(rel * 100));
+    return { color: step[1], radius: 4 + 5 * deal, deal,
+      note: `${pct}% ${rel < 0 ? 'below' : 'above'} the ${money(Math.round(g.med))} median of ${g.n} ${l.condition ?? ''} ${l.make} ${l.model} (${g.span})` };
+  }
+
   async function ensureMap() {
     if (!mapEl) return;
     if (!L) {
@@ -183,15 +226,23 @@
       markerLayer = L.layerGroup().addTo(map);
     }
     markerLayer.clearLayers();
-    for (const l of sorted) {
-      if (l.latitude == null || l.longitude == null) continue;
-      const color = l.powertrain === 'PHEV' ? '#4FD6E8' : '#5BE37D';
+    // Comparables per make+model+condition over the whole loaded set (the
+    // filters already scope `rows`), and the sorted price list for percentiles.
+    const byKey = new Map<string, { year: number | null; price: number }[]>();
+    for (const r of rows) if (r.price) { const k = `${r.make}|${r.model}|${r.condition}`; (byKey.get(k) ?? byKey.set(k, []).get(k)!).push({ year: r.year, price: r.price }); }
+    const sortedPrices = rows.filter((r) => r.price).map((r) => r.price!).sort((a, b) => a - b);
+    // Draw the best deals last so they sit on top of the pile.
+    const drawn = sorted.filter((l) => l.latitude != null && l.longitude != null)
+      .map((l) => ({ l, e: priceEncoding(l, byKey, sortedPrices) }))
+      .sort((a, b) => a.e.deal - b.e.deal);
+    for (const { l, e } of drawn) {
       L.circleMarker([l.latitude, l.longitude], {
-        radius: 6, color, weight: 1.5, fillColor: color, fillOpacity: 0.5
+        radius: e.radius, color: '#11150F', weight: 1.5, fillColor: e.color, fillOpacity: 0.85
       })
         .bindPopup(
           `<b>${l.year} ${l.make} ${l.model}</b> ${l.trim ?? ''}<br>` +
-          `${money(l.price)} · ${fmt(l.miles)} mi · ${l.powertrain} · ${l.condition ?? ''}<br>` +
+          `<b>${money(l.price)}</b> · ${e.note}<br>` +
+          `${fmt(l.miles)} mi · ${l.powertrain} · ${l.condition ?? ''} · ${l.dom != null ? l.dom + ' days listed' : ''}<br>` +
           `${l.dealer_name ?? ''}, ${l.dealer_city ?? ''}<br>` +
           (l.listing_url ? `<a href="${l.listing_url}" target="_blank" rel="noopener">listing ↗</a>` : '')
         )
@@ -200,7 +251,7 @@
   }
 
   $effect(() => {
-    if (view === 'map') { sorted; setTimeout(ensureMap, 0); }
+    if (view === 'map') { sorted; mapColor; setTimeout(ensureMap, 0); }
   });
 
   onMount(load);
@@ -472,7 +523,21 @@
   </div>
 {/if}
 
-<div class="map-el" bind:this={mapEl} style:display={view === 'map' ? 'block' : 'none'}></div>
+<div class="map-wrap" style:display={view === 'map' ? 'block' : 'none'}>
+  <div class="map-el" bind:this={mapEl}></div>
+  <div class="map-legend">
+    <select bind:value={mapColor}>
+      <option value="rel">price vs. same model</option>
+      <option value="abs">price, absolute</option>
+    </select>
+    {#if mapColor === 'rel'}
+      {#each REL_STEPS as [, c, label]}<span class="lg"><span class="dot" style="background:{c}"></span>{label}</span>{/each}
+    {:else}
+      {#each ABS_STEPS as c, i}<span class="lg"><span class="dot" style="background:{c}"></span>{['cheapest 20%', '20–40%', '40–60%', '60–80%', 'priciest 20%'][i]}</span>{/each}
+    {/if}
+    <span class="lg muted">bigger dot = better deal</span>
+  </div>
+</div>
 
 {#if stats && view === 'table'}
   <h2 class="section">price ranges by model</h2>
@@ -583,7 +648,15 @@
   .title-rep { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 6px; }
   .badge.bad { color: var(--red); border: 1px solid var(--red); }
   .flag { color: var(--red); font-size: 12px; margin: 2px 0 2px 8px; }
+  .map-wrap { position: relative; }
   .map-el { height: 640px; border: 1px solid var(--border); border-radius: var(--radius); }
+  .map-legend {
+    position: absolute; right: 10px; top: 10px; z-index: 1000; background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-sm); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; font-size: 11px;
+  }
+  .map-legend select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 3px 6px; font-family: var(--font-mono); font-size: 11px; margin-bottom: 4px; }
+  .map-legend .lg { display: flex; align-items: center; gap: 6px; color: var(--text); }
+  .map-legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--bg); }
   :global(.osm-dark) { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.4); }
   .section { font-size: 14px; margin: 22px 0 8px; color: var(--green); }
   .error { color: var(--red); }

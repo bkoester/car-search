@@ -22,6 +22,17 @@ the $299/mo tier. Online-delivery retailers whose inventory *is* local
 (driveway.com, rightway.com, …) come through the normal sweep and are tagged
 `seller_type=online`. MHEV (48-volt mild hybrids) is deliberately excluded.
 
+## Map: where the deals are
+
+The map colours and sizes every dot by price. Default mode compares each
+listing with the median of the same make + model + condition **and model
+year** in the loaded set (widened to ±1 year, then any year, until there are
+three comparables), on a diverging scale — aqua below the median, gray near
+it, orange above — and the popup says e.g. "12% below the $24,900 median of
+9 used Toyota Prius (2021–2023)". "Price, absolute" switches to a one-hue
+ramp by price percentile. In both modes a cheaper car is a bigger dot and the
+best deals are drawn last so they sit on top.
+
 ## Plots page
 
 `/plots` compares the active inventory as histograms, entirely client-side
