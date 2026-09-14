@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type Bulletin, type ComplaintDigest, type HistoryStint, type Listing, type Reference, type Stats, type TitleReport } from '$lib/api';
+  import { api, type Bulletin, type ComplaintDigest, type HistoryStint, type Listing, type Reference, type Research, type Stats, type TitleReport } from '$lib/api';
   import StatCard from '$lib/components/StatCard.svelte';
 
   let stats = $state<Stats | null>(null);
@@ -11,6 +11,7 @@
   // Filters (server-side)
   let powertrain = $state('');
   let condition = $state('');
+  let mark = $state('');            // '' | starred | viewed | unviewed
   let model = $state('');
   let yearMin = $state('');
   let priceMax = $state('');
@@ -48,6 +49,52 @@
     }
   }
   const daysOld = (iso: string) => Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+
+  // --- Stars, notes, viewed ---------------------------------------------------
+  async function toggleStar(l: Listing, ev: Event) {
+    ev.stopPropagation();
+    const m = await api.setMark(l.vin, { starred: !l.starred });
+    l.starred = m.starred;
+    if (stats) stats.starred += l.starred ? 1 : -1;
+  }
+  let noteDraft = $state<Record<string, string>>({});
+  async function saveNote(l: Listing) {
+    const text = noteDraft[l.vin] ?? '';
+    if ((l.note ?? '') === text.trim()) return;
+    const m = await api.setMark(l.vin, { note: text });
+    l.note = m.note;
+  }
+
+  // --- Research dossier (Claude Code on the host) ----------------------------
+  let research = $state<Record<string, Research | 'loading' | 'error'>>({});
+  let askResearchPw = $state<string | null>(null);
+  let researchPw = $state('');
+  let researchErr = $state<Record<string, string>>({});
+  let researchForce = $state(false);
+  const pollers: Record<string, ReturnType<typeof setInterval>> = {};
+  function watchResearch(vin: string) {
+    if (pollers[vin]) return;
+    pollers[vin] = setInterval(async () => {
+      try {
+        const r = await api.research(vin);
+        research[vin] = r;
+        if (!r.job || r.job.status === 'done' || r.job.status === 'failed') { clearInterval(pollers[vin]); delete pollers[vin]; }
+      } catch { /* keep polling */ }
+    }, 15000);
+  }
+  async function requestResearch(vin: string) {
+    const pw = researchPw; researchPw = ''; askResearchPw = null;
+    researchErr[vin] = '';
+    try {
+      research[vin] = await api.requestResearch(vin, pw, researchForce);
+      researchForce = false;
+      watchResearch(vin);
+    } catch (e) {
+      const m = (e as Error).message;
+      researchErr[vin] = m === 'wrong-password' ? 'wrong password — not queued' : m === 'not-configured' ? 'no password configured on the server' : m.slice(0, 160);
+    }
+  }
+  const mins = (ms: number | null) => (ms ? Math.round(ms / 60000) + ' min' : '');
   // Tiny Markdown renderer for the digest: escape first, then headings / bullets / bold only.
   function md(src: string): string {
     const esc = src.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -101,6 +148,7 @@
     const p = new URLSearchParams();
     if (powertrain) p.set('powertrain', powertrain);
     if (condition) p.set('condition', condition);
+    if (mark) p.set('mark', mark);
     if (model) p.set('model', model);
     if (yearMin) p.set('year_min', yearMin);
     if (priceMax) p.set('price_max', priceMax);
@@ -145,6 +193,15 @@
   async function toggle(vin: string) {
     expanded = expanded === vin ? null : vin;
     if (!expanded) return;
+    // Remember that Ben looked at this one (view count + timestamps).
+    const row = rows.find((r) => r.vin === vin);
+    api.markViewed(vin).then((m) => { if (row) { row.view_count = m.view_count; row.last_viewed = m.last_viewed; } }).catch(() => {});
+    if (row) noteDraft[vin] = row.note ?? '';
+    if (!research[vin]) {
+      research[vin] = 'loading';
+      try { const r = await api.research(vin); research[vin] = r; if (r.job && (r.job.status === 'queued' || r.job.status === 'running')) watchResearch(vin); }
+      catch { research[vin] = 'error'; }
+    }
     if (!history[vin]) {
       try { history[vin] = (await api.history(vin)).history; } catch { history[vin] = []; }
     }
@@ -351,6 +408,12 @@
     <option value="certified">certified (CPO)</option>
     <option value="used">used</option>
   </select>
+  <select bind:value={mark} onchange={load}>
+    <option value="">all cars</option>
+    <option value="starred">★ starred{stats?.starred ? ` (${stats.starred})` : ''}</option>
+    <option value="viewed">viewed</option>
+    <option value="unviewed">not yet viewed</option>
+  </select>
   <select bind:value={model} onchange={load}>
     <option value="">all models</option>
     {#each stats?.models ?? [] as m}
@@ -376,6 +439,7 @@
     <table>
       <thead>
         <tr>
+          <th onclick={() => sortBy('starred')} title="starred">★</th>
           <th onclick={() => sortBy('year')}>yr</th>
           <th onclick={() => sortBy('model')}>model</th>
           <th>trim</th>
@@ -395,8 +459,9 @@
       </thead>
       <tbody>
         {#each sorted as l (l.vin)}
-          <tr class="row" class:expanded={expanded === l.vin} onclick={() => toggle(l.vin)}>
-            <td>{l.year}</td>
+          <tr class="row" class:expanded={expanded === l.vin} class:viewed={l.view_count > 0} class:starred={!!l.starred} onclick={() => toggle(l.vin)}>
+            <td class="star" onclick={(e) => toggleStar(l, e)} title={l.starred ? 'unstar' : 'star this car'}>{l.starred ? '★' : '☆'}</td>
+            <td>{l.year}{#if !l.active}<span class="badge bad gone">gone</span>{/if}</td>
             <td class="model">{l.make} {l.model}</td>
             <td class="muted">{l.trim ?? '—'}</td>
             <td class="price">{money(l.price)}</td>
@@ -414,7 +479,7 @@
           </tr>
           {#if expanded === l.vin}
             <tr class="detail">
-              <td colspan="15">
+              <td colspan="16">
                 <div class="detail-grid">
                   {#if l.photo_url}<img src={l.photo_url} alt="{l.year} {l.make} {l.model}" />{/if}
                   <div>
@@ -423,6 +488,13 @@
                       VIN {l.vin} · listed on {l.source} · first seen {l.first_seen.slice(0, 10)}
                       {#if l.dom != null}· {l.dom} days on market{/if}
                     </p>
+                    <p class="muted">
+                      {#if l.view_count}viewed {l.view_count}× · last {l.last_viewed?.slice(0, 10)}{/if}
+                    </p>
+                    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+                    <div class="note" onclick={(e) => e.stopPropagation()}>
+                      <textarea rows="2" placeholder="your note on this car (saved when you click away)" bind:value={noteDraft[l.vin]} onblur={() => saveNote(l)}></textarea>
+                    </div>
                     <p class="badges">
                       {#if l.carfax_1_owner}<span class="badge good">✓ 1-owner (dealer-reported)</span>{/if}
                       {#if l.carfax_clean_title}<span class="badge good">✓ clean title (dealer-reported)</span>{/if}
@@ -528,6 +600,40 @@
                           {/if}
                         {:else}
                           <p class="muted">no complaints filed with NHTSA for this model-year.</p>
+                        {/if}
+                      </div>
+                    {/if}
+
+                    <!-- Claude Code research dossier per model-year (host worker) -->
+                    {#if research[l.vin] && research[l.vin] !== 'loading' && research[l.vin] !== 'error'}
+                      {@const rs = research[l.vin] as Research}
+                      <div class="bul research">
+                        <p class="bul-head"><b>research dossier for {rs.year} {l.make} {l.model?.split(' ')[0]}</b>
+                          {#if rs.dossier}<span class="muted"> · Claude Code web research · {rs.dossier.created_at.slice(0, 10)}{rs.dossier.num_turns ? ` · ${rs.dossier.num_turns} turns` : ''}{rs.dossier.duration_ms ? ` · ${mins(rs.dossier.duration_ms)}` : ''}</span>{/if}
+                        </p>
+                        {#if rs.job && (rs.job.status === 'queued' || rs.job.status === 'running')}
+                          <p class="muted">{rs.job.status === 'queued' ? 'queued — the host worker picks it up within a couple of minutes' : 'running — Claude Code is searching and reading; usually 3–8 minutes'} · this panel refreshes itself</p>
+                        {:else if rs.job && rs.job.status === 'failed' && !rs.dossier}
+                          <p class="error">last run failed: {rs.job.error}</p>
+                        {/if}
+                        {#if rs.dossier}
+                          <div class="md">{@html md(rs.dossier.markdown)}</div>
+                        {/if}
+                        {#if !(rs.job && (rs.job.status === 'queued' || rs.job.status === 'running'))}
+                          {#if askResearchPw === l.vin}
+                            <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
+                            <form class="pw-form" onsubmit={(e) => { e.preventDefault(); requestResearch(l.vin); }} onclick={(e) => e.stopPropagation()}>
+                              <!-- svelte-ignore a11y_autofocus -->
+                              <input type="password" placeholder="password to confirm" bind:value={researchPw} autofocus />
+                              <button class="btn" type="submit">{rs.dossier ? 're-research' : 'research'}</button>
+                              <button class="btn" type="button" onclick={() => { askResearchPw = null; researchPw = ''; }}>cancel</button>
+                            </form>
+                          {:else}
+                            <button class="btn hist-btn" onclick={(e) => { e.stopPropagation(); researchForce = !!rs.dossier; askResearchPw = l.vin; }}>
+                              ▸ {rs.dossier ? 're-run the research' : `research this model-year with Claude Code (a few minutes; covers every ${l.year} ${l.make} ${l.model?.split(' ')[0]})`}
+                            </button>
+                          {/if}
+                          {#if researchErr[l.vin]}<p class="error">{researchErr[l.vin]}</p>{/if}
                         {/if}
                       </div>
                     {/if}
@@ -730,6 +836,13 @@
   .ref-ask { display: block; color: var(--green); }
   .ref-wty span { display: inline-block; margin-right: 14px; }
   .src { font-size: 11px; }
+  td.star { cursor: pointer; color: var(--muted); font-size: 14px; padding-left: 4px; padding-right: 2px; }
+  tr.starred td.star { color: var(--amber); }
+  tr.viewed td { color: var(--muted); }
+  tr.viewed td.model { color: var(--text); opacity: 0.85; }
+  .badge.gone { margin-left: 6px; }
+  .note textarea { width: 100%; max-width: 640px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 5px 8px; font-family: var(--font-mono); font-size: 12px; margin: 4px 0 6px; resize: vertical; }
+  .note textarea:focus { outline: none; border-color: var(--green-dim); }
   .src .link { background: none; border: 0; color: var(--cyan); font-family: var(--font-mono); font-size: 11px; cursor: pointer; padding: 0; }
   .chips { margin: 2px 0 6px !important; }
   .md :global(p) { margin: 3px 0; }

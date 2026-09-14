@@ -127,6 +127,33 @@ CREATE TABLE IF NOT EXISTS complaint_summaries (   -- Claude digest per model-ye
     PRIMARY KEY (year, make, model_key)
 );
 
+CREATE TABLE IF NOT EXISTS marks (           -- Ben's stars, notes and view history per VIN
+    vin TEXT PRIMARY KEY,
+    starred INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
+    view_count INTEGER NOT NULL DEFAULT 0,
+    first_viewed TEXT, last_viewed TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS research_jobs (   -- queue for the host-side Claude Code worker
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    year INTEGER NOT NULL, make TEXT NOT NULL, model_key TEXT NOT NULL,
+    status TEXT NOT NULL,          -- queued | running | done | failed
+    requested_at TEXT NOT NULL, started_at TEXT, finished_at TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS dossiers (        -- Claude Code web-research dossier per model-year
+    year INTEGER NOT NULL, make TEXT NOT NULL, model_key TEXT NOT NULL,
+    markdown TEXT NOT NULL,
+    sources TEXT,                  -- JSON list of cited URL lines
+    model TEXT, cost_usd REAL, num_turns INTEGER, duration_ms INTEGER,
+    job_id INTEGER,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (year, make, model_key)
+);
+
 CREATE TABLE IF NOT EXISTS meta (          -- small key/value store (bulletins_fetched_at, ...)
     key TEXT PRIMARY KEY, value TEXT
 );

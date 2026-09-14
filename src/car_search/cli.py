@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import sys
 
-from . import bulletins, complaints, db, enrich, fetch
+import json
+
+from . import bulletins, complaints, db, enrich, fetch, research
 
 
 def main():
@@ -45,6 +47,17 @@ def main():
                     print(f"bulletins: {b['kept']} kept ({b['flagged']} flagged) from {b['scanned']} rows")
                 except Exception as e:  # never let NHTSA take the listings refresh down
                     print(f"WARN: bulletins refresh failed: {type(e).__name__} {e}")
+        elif cmd == "research-next":
+            # Host worker: claim the oldest queued research job, print it as JSON
+            # (id + prompt + model-year). Prints nothing when the queue is empty.
+            job = research.claim_next(conn)
+            if job:
+                print(json.dumps(job))
+        elif cmd == "research-save":
+            # Host worker: stdin is `claude -p --output-format json` output.
+            print(json.dumps(research.save_result(conn, int(args[1]), json.load(sys.stdin))))
+        elif cmd == "research-fail":
+            print(json.dumps(research.fail(conn, int(args[1]), " ".join(args[2:]) or "unknown error")))
         elif cmd == "complaints":
             c = complaints.refresh(conn, force="--force" in sys.argv)
             print(f"complaints: {c['groups']} model-years digested ({c['complaints']} complaints, "

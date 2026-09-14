@@ -102,6 +102,32 @@ couple of dollars). The expanded listing
 row shows the digest, component chips, crash/fire totals and the eight most
 recent narratives; `/api/complaints/{vin}` serves it (404 until digested).
 
+## Stars, notes and viewed history
+
+Every row has a star; starred cars stay in the "★ starred" filter even after
+they are delisted (marked *gone*). Expanding a row records a view (count + last
+time, shown in the row and dimming it in the table) and exposes a free-text
+note saved on blur. The `marks` table holds all of it per VIN; the "viewed" and
+"not yet viewed" filters use it. No password — nothing is spent.
+
+## Research dossier (Claude Code on the host)
+
+The one feature that needs the web: an on-demand dossier per model-year —
+known problems by year, hybrid-system longevity and cost, trims worth paying
+for, what to check at purchase, ownership cost, with cited sources. Bedrock has
+no web tools and the app runs in a container, so it is a two-part job
+(`research.py`): the expanded row's "research this model-year" button
+(password-gated like a refresh, fails closed) queues a `research_jobs` row; on
+the host, `car-search-research.timer` (ec2-apps) runs every 2 minutes, claims
+the oldest job through `car-search research-next`, runs `claude -p` as ec2-user
+on Ben's subscription with only WebSearch/WebFetch allowed (model
+`CAR_SEARCH_RESEARCH_MODEL`, default sonnet), and pipes the JSON result into
+`car-search research-save <id>`, which stores the Markdown in `dossiers`. The
+panel polls itself while a job is queued or running; a dossier younger than
+`CAR_SEARCH_RESEARCH_DAYS` (60) is not re-run unless "re-run" is pressed. The
+prompt includes only model-year facts — trims on the lot, the complaint digest,
+flagged bulletins, curated maintenance items — never a VIN or dealer.
+
 ## Title history (NMVTIS via VinAudit) — optional
 
 `/api/title-check/{vin}` pulls federal NMVTIS title data through VinAudit:
@@ -124,6 +150,8 @@ are never cached.
 | `ratings` | NHTSA + EPA per model-year | cached forever (never changes) |
 | `bulletins` | NHTSA manufacturer communications for tracked make/models | replaced on each re-read (weekly) |
 | `complaints`, `complaint_summaries` | NHTSA complaint narratives per model-year and their Claude digest | re-pulled and re-digested every 30 days |
+| `marks` | stars, notes, view counts per VIN | kept |
+| `research_jobs`, `dossiers` | Claude Code research queue and the dossier per model-year | kept; re-run on request |
 
 `vin_history` merges rather than overwrites because Marketcheck returns
 whatever is in their index *today*, and records age out over time — these

@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from car_search import db as csdb
-from car_search import bulletins, complaints, enrich, fetch, reference, vinaudit
+from car_search import bulletins, complaints, enrich, fetch, reference, research, vinaudit
 
 DB_PATH = os.environ.get("CAR_SEARCH_DB", "/data/car_search.db")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "build"
@@ -84,13 +84,20 @@ def listings(
     miles_max: int = Query(10**7),
     distance_max: float = Query(1e6),
     include_inactive: bool = Query(False),
+    mark: Optional[str] = None,                # starred | viewed | unviewed
     sort: str = Query("price"), order: str = Query("asc"),
 ) -> dict[str, Any]:
     sort_sql = LISTING_SORTS.get(sort, "price")
     order_sql = "DESC" if order == "desc" else "ASC"
     where, args = ["1=1"], []
-    if not include_inactive:
+    if mark == "starred":
+        where.append("m.starred=1")            # starred cars stay visible after delisting
+    elif not include_inactive:
         where.append("l.active=1")
+    if mark == "viewed":
+        where.append("COALESCE(m.view_count,0) > 0")
+    elif mark == "unviewed":
+        where.append("COALESCE(m.view_count,0) = 0")
     if powertrain in ("HEV", "PHEV"):
         where.append("l.powertrain=?"); args.append(powertrain)
     if condition in ("new", "certified", "used"):
@@ -110,8 +117,10 @@ def listings(
                (SELECT COUNT(DISTINCT b.nhtsa_id) FROM bulletins b WHERE b.make=UPPER(l.make)
                   AND b.model_key=UPPER(SUBSTR(l.model, 1, INSTR(l.model || ' ', ' ') - 1))
                   AND (b.year=l.year OR b.year IS NULL)
-                  AND (b.coolant_loop OR b.hv_battery OR b.warranty)) AS tsb_flagged
+                  AND (b.coolant_loop OR b.hv_battery OR b.warranty)) AS tsb_flagged,
+               COALESCE(m.starred, 0) AS starred, m.note, COALESCE(m.view_count, 0) AS view_count, m.last_viewed
         FROM listings l
+        LEFT JOIN marks m ON m.vin = l.vin
         LEFT JOIN ratings r ON r.year=l.year AND r.make=l.make AND r.model=l.model
              AND r.powertrain = COALESCE(l.powertrain,'')
         WHERE {' AND '.join(where)}
@@ -196,6 +205,71 @@ def make_complaint_digest(vin: str, body: RefreshBody) -> Any:
     return d if d is not None else Response(status_code=404, content="unknown vin")
 
 
+class MarkBody(BaseModel):
+    starred: Optional[bool] = None
+    note: Optional[str] = None
+
+
+@app.post("/api/marks/{vin}")
+def set_mark(vin: str, body: MarkBody) -> dict[str, Any]:
+    """Star/unstar and/or set the note on a listing. No password: nothing is
+    spent, and Access already gates the page."""
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    with _connect() as conn:
+        if not conn.execute("SELECT 1 FROM listings WHERE vin=?", (vin,)).fetchone():
+            return Response(status_code=404, content="unknown vin")  # type: ignore[return-value]
+        conn.execute("INSERT OR IGNORE INTO marks (vin, updated_at) VALUES (?, ?)", (vin, now))
+        if body.starred is not None:
+            conn.execute("UPDATE marks SET starred=?, updated_at=? WHERE vin=?", (int(body.starred), now, vin))
+        if body.note is not None:
+            conn.execute("UPDATE marks SET note=?, updated_at=? WHERE vin=?", (body.note.strip() or None, now, vin))
+        conn.commit()
+        return dict(conn.execute("SELECT * FROM marks WHERE vin=?", (vin,)).fetchone())
+
+
+@app.post("/api/marks/{vin}/viewed")
+def mark_viewed(vin: str) -> dict[str, Any]:
+    """Called when a row is expanded: bumps view_count and last_viewed."""
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    with _connect() as conn:
+        conn.execute("INSERT OR IGNORE INTO marks (vin, first_viewed, updated_at) VALUES (?, ?, ?)", (vin, now, now))
+        conn.execute("UPDATE marks SET view_count=view_count+1, last_viewed=?, first_viewed=COALESCE(first_viewed, ?) WHERE vin=?", (now, now, vin))
+        conn.commit()
+        return dict(conn.execute("SELECT * FROM marks WHERE vin=?", (vin,)).fetchone())
+
+
+@app.get("/api/marks")
+def list_marks() -> dict[str, Any]:
+    with _connect() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM marks ORDER BY starred DESC, last_viewed DESC")]
+    return {"count": len(rows), "marks": rows}
+
+
+@app.get("/api/research/{vin}")
+def get_research(vin: str) -> Any:
+    """The model-year's dossier (if any) and the latest job state."""
+    with _connect() as conn:
+        d = research.for_listing(conn, vin)
+    return d if d is not None else Response(status_code=404, content="unknown vin")
+
+
+@app.post("/api/research/{vin}")
+def request_research(vin: str, body: RefreshBody, force: bool = Query(False)) -> Any:
+    """Queue a Claude Code research run for the listing's model-year. The host
+    worker picks it up within a couple of minutes; a run takes several minutes
+    and draws on Ben's Claude subscription, so it takes the typed password and
+    fails closed without one."""
+    if not REFRESH_PASSWORD:
+        return Response(status_code=503, content="no password configured — research disabled")
+    if not secrets.compare_digest(body.password, REFRESH_PASSWORD):
+        return Response(status_code=403, content="password required to research")
+    with _connect() as conn:
+        job = research.enqueue(conn, vin, force=force)
+        if job is None:
+            return Response(status_code=404, content="unknown vin")
+        return research.for_listing(conn, vin)
+
+
 @app.get("/api/reference/{vin}")
 def listing_reference(vin: str) -> Any:
     """Curated hybrid maintenance items + warranty terms for this listing's make."""
@@ -245,7 +319,9 @@ def stats() -> dict[str, Any]:
               AND vin IN (SELECT vin FROM price_history GROUP BY vin HAVING COUNT(*)>1)
         """).fetchone()[0]
         va_used = vinaudit.calls_used(conn)
+        starred = conn.execute("SELECT COUNT(*) FROM marks WHERE starred=1").fetchone()[0]
     return {
+        "starred": starred,
         "active": totals["n"], "hev": totals["hev"], "phev": totals["phev"],
         "new_cars": totals["new_cars"] or 0, "certified": totals["certified"] or 0,
         "used": totals["used"] or 0,

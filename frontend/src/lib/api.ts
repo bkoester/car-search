@@ -40,6 +40,22 @@ export interface Listing {
 	dom: number | null;
 	tsb_n: number;          // NHTSA manufacturer communications for this make/model/year
 	tsb_flagged: number;    // ...of which touch the coolant loop, HV battery, or a warranty extension
+	starred: number;        // Ben's star (marks table)
+	note: string | null;
+	view_count: number;
+	last_viewed: string | null;
+}
+
+export interface Mark {
+	vin: string; starred: number; note: string | null; view_count: number;
+	first_viewed: string | null; last_viewed: string | null; updated_at: string;
+}
+
+/** Claude Code web-research dossier per model-year + latest job state. */
+export interface Research {
+	year: number; make: string; model_key: string;
+	dossier: { markdown: string; sources: string[]; model: string | null; cost_usd: number | null; num_turns: number | null; duration_ms: number | null; created_at: string } | null;
+	job: { id: number; status: 'queued' | 'running' | 'done' | 'failed' | 'fresh'; requested_at: string; started_at: string | null; finished_at: string | null; error: string | null } | null;
 }
 
 /** One NHTSA manufacturer communication (TSB / campaign / warranty extension). */
@@ -142,6 +158,7 @@ export interface Stats {
 	certified: number;
 	used: number;
 	new_7d: number;
+	starred: number;
 	price_changes_7d: number;
 	models: ModelStat[];
 	last_refresh: { note?: string | null; [k: string]: unknown } | null;
@@ -162,6 +179,22 @@ export const api = {
 	bulletins: (vin: string) =>
 		get<{ vin: string; count: number; fetched_at: string | null; bulletins: Bulletin[] }>(`/bulletins/${vin}`),
 	reference: (vin: string) => get<Reference>(`/reference/${vin}`),
+	setMark: async (vin: string, body: { starred?: boolean; note?: string }) => {
+		const r = await fetch(`${BASE}/marks/${vin}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+		if (!r.ok) throw new Error(`${r.status}`);
+		return r.json() as Promise<Mark>;
+	},
+	markViewed: (vin: string) => fetch(`${BASE}/marks/${vin}/viewed`, { method: 'POST' }).then((r) => r.json() as Promise<Mark>),
+	research: (vin: string) => get<Research>(`/research/${vin}`),
+	requestResearch: async (vin: string, password: string, force = false) => {
+		const r = await fetch(`${BASE}/research/${vin}${force ? '?force=true' : ''}`, {
+			method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password })
+		});
+		if (r.status === 403) throw new Error('wrong-password');
+		if (r.status === 503) throw new Error('not-configured');
+		if (!r.ok) throw new Error(await r.text());
+		return r.json() as Promise<Research>;
+	},
 	digestComplaints: async (vin: string, password: string) => {
 		const r = await fetch(`${BASE}/complaints/${vin}/digest`, {
 			method: 'POST',
