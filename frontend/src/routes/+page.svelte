@@ -30,6 +30,7 @@
   let titleRep = $state<Record<string, TitleReport | 'loading' | 'error' | 'budget' | 'not-configured'>>({});
   let tsbs = $state<Record<string, { fetched_at: string | null; bulletins: Bulletin[] } | 'loading' | 'error'>>({});
   let tsbAll = $state<Record<string, boolean>>({});   // per-VIN "show all" toggle
+  let tsbOpen = $state<Record<string, boolean>>({});  // per-VIN: bulletin list expanded (collapsed by default)
   let refs = $state<Record<string, Reference | 'loading' | 'error'>>({});
   let digests = $state<Record<string, ComplaintDigest | null | 'loading' | 'error'>>({});
   let showRecent = $state<Record<string, boolean>>({});
@@ -515,15 +516,21 @@
                       {@const flagged = tb.bulletins.filter((b) => b.coolant_loop || b.hv_battery || b.warranty)}
                       {@const shown = tsbAll[l.vin] ? tb.bulletins : flagged}
                       <div class="bul">
+                        <!-- One line, collapsed by default: the list is long and repetitive. -->
                         <p class="bul-head">
-                          <b>NHTSA bulletins for {l.year} {l.make} {l.model?.split(' ')[0]}</b>
-                          <span class="muted"> · {tb.bulletins.length} filed · {flagged.length} flagged (coolant loop / HV battery / warranty)</span>
-                          {#if tb.bulletins.length > flagged.length}
+                          <button class="fold" onclick={(e) => { e.stopPropagation(); tsbOpen[l.vin] = !tsbOpen[l.vin]; }}
+                            aria-expanded={!!tsbOpen[l.vin]}>
+                            <span class="caret">{tsbOpen[l.vin] ? '▾' : '▸'}</span>
+                            <b>NHTSA bulletins for {l.year} {l.make} {l.model?.split(' ')[0]}</b>
+                            <span class="muted"> · {tb.bulletins.length} filed{#if flagged.length} · <span class="flag-n">{flagged.length} flagged</span> (coolant loop / HV battery / warranty){/if}{#if !tsbOpen[l.vin] && tb.bulletins.length} · click to expand{/if}</span>
+                          </button>
+                          {#if tsbOpen[l.vin] && tb.bulletins.length > flagged.length}
                             <button class="link" onclick={(e) => { e.stopPropagation(); tsbAll[l.vin] = !tsbAll[l.vin]; }}>
                               {tsbAll[l.vin] ? 'show flagged only' : `show all ${tb.bulletins.length}`}
                             </button>
                           {/if}
                         </p>
+                        {#if tsbOpen[l.vin]}
                         {#if tb.bulletins.length === 0}
                           <p class="muted">none filed with NHTSA for this model-year (data since 2015).</p>
                         {:else if shown.length === 0}
@@ -540,6 +547,7 @@
                           </p>
                         {/each}
                         {#if tb.fetched_at}<p class="muted src">source: NHTSA manufacturer communications · updated {tb.fetched_at.slice(0, 10)}</p>{/if}
+                        {/if}
                       </div>
                     {/if}
 
@@ -836,6 +844,10 @@
   .ref-ask { display: block; color: var(--green); }
   .ref-wty span { display: inline-block; margin-right: 14px; }
   .src { font-size: 11px; }
+  .fold { background: none; border: 0; padding: 0; color: var(--text); font-family: var(--font-mono); font-size: 12px; cursor: pointer; text-align: left; }
+  .fold:hover b { color: var(--green); }
+  .fold .caret { color: var(--muted); margin-right: 4px; }
+  .fold .flag-n { color: var(--amber); }
   td.star { cursor: pointer; color: var(--muted); font-size: 14px; padding-left: 4px; padding-right: 2px; }
   tr.starred td.star { color: var(--amber); }
   tr.viewed td { color: var(--muted); }
