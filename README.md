@@ -75,6 +75,33 @@ dealer/owner sources (`reported` → verify in the model-year manual), plus the
 warranty terms and their sources. Served by `/api/reference/{vin}`; shown under
 the bulletins in the expanded row.
 
+## Owner complaints, digested (NHTSA + Claude on Bedrock)
+
+The complaint *count* has always been on each listing; `complaints.py` pulls the
+narratives behind it. For every model-year among active listings it looks up
+NHTSA's own model list for that year/make, takes every model sharing the
+listing model's first word (so `Camry` gets CAMRY and CAMRY HYBRID; `Niro`
+gets NIRO and NIRO PHEV; BMW `330e` gets 3 SERIES PHEV; battery-electric
+variants dropped), stores every complaint in `complaints` with the NHTSA model
+it was filed under, and asks Claude Haiku 4.5 on Bedrock (instance role — the
+same grant the other apps use; legacy `AnthropicBedrock` client because the
+Mantle client rejects the cross-region profile id) for a fixed-format digest:
+themes with counts, safety-critical reports, hybrid-specific items, trims
+mentioned, and questions to ask the dealer. The 250 most recent complaints go
+into the prompt; the model is told to count honestly and not to add outside
+knowledge. Zero-complaint model-years get a row and no model call.
+
+Digests are made **on demand**: the expanded row has a "digest owner
+complaints" button (~15 s, 1–3 ¢) that covers every listing of that model-year,
+and a "re-digest" link once one is older than `CAR_SEARCH_COMPLAINTS_DAYS`
+(30). Both ask for the same typed `APP_PASSWORD` a refresh does and fail closed
+without one (503) — cents, but never from a stray click. Nothing runs automatically, so Porsches and Bentleys you never open are
+never paid for. `python -m car_search.cli complaints [--force]` still exists to
+digest everything in bulk if that is ever wanted (~180 model-years, ~40 min, a
+couple of dollars). The expanded listing
+row shows the digest, component chips, crash/fire totals and the eight most
+recent narratives; `/api/complaints/{vin}` serves it (404 until digested).
+
 ## Title history (NMVTIS via VinAudit) — optional
 
 `/api/title-check/{vin}` pulls federal NMVTIS title data through VinAudit:
@@ -96,6 +123,7 @@ are never cached.
 | `vinaudit_reports` | paid NMVTIS reports | cached forever, verbatim response in `raw` |
 | `ratings` | NHTSA + EPA per model-year | cached forever (never changes) |
 | `bulletins` | NHTSA manufacturer communications for tracked make/models | replaced on each re-read (weekly) |
+| `complaints`, `complaint_summaries` | NHTSA complaint narratives per model-year and their Claude digest | re-pulled and re-digested every 30 days |
 
 `vin_history` merges rather than overwrites because Marketcheck returns
 whatever is in their index *today*, and records age out over time — these

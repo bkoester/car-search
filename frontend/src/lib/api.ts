@@ -58,6 +58,19 @@ export interface Bulletin {
 	warranty: number;
 }
 
+/** NHTSA complaint digest for a model-year — see complaints.py. */
+export interface ComplaintDigest {
+	year: number; make: string; model_key: string;
+	n: number;
+	models: string[];
+	components: [string, number][];
+	safety: { crash: number; fire: number; injuries: number; deaths: number };
+	summary_md: string | null;
+	model_id: string | null;
+	fetched_at: string;
+	recent: { odi_number: number; nhtsa_model: string; components: string; summary: string; date_incident: string; crash: number; fire: number }[];
+}
+
 /** Curated per-make reference: what to ask a dealer, and the warranty terms. */
 export interface Reference {
 	make: string;
@@ -149,6 +162,23 @@ export const api = {
 	bulletins: (vin: string) =>
 		get<{ vin: string; count: number; fetched_at: string | null; bulletins: Bulletin[] }>(`/bulletins/${vin}`),
 	reference: (vin: string) => get<Reference>(`/reference/${vin}`),
+	digestComplaints: async (vin: string, password: string) => {
+		const r = await fetch(`${BASE}/complaints/${vin}/digest`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ password })
+		});
+		if (r.status === 403) throw new Error('wrong-password');
+		if (r.status === 503) throw new Error('not-configured');
+		if (!r.ok) throw new Error(await r.text());
+		return r.json() as Promise<ComplaintDigest>;
+	},
+	complaints: async (vin: string) => {
+		const r = await fetch(`${BASE}/complaints/${vin}`);
+		if (r.status === 404) return null;
+		if (!r.ok) throw new Error(`${r.status}`);
+		return r.json() as Promise<ComplaintDigest>;
+	},
 	titleCheck: async (vin: string) => {
 		const r = await fetch(`/api/title-check/${vin}`);
 		if (r.status === 501) throw new Error('not-configured');

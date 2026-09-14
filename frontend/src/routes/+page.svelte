@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type Bulletin, type HistoryStint, type Listing, type Reference, type Stats, type TitleReport } from '$lib/api';
+  import { api, type Bulletin, type ComplaintDigest, type HistoryStint, type Listing, type Reference, type Stats, type TitleReport } from '$lib/api';
   import StatCard from '$lib/components/StatCard.svelte';
 
   let stats = $state<Stats | null>(null);
@@ -30,6 +30,40 @@
   let tsbs = $state<Record<string, { fetched_at: string | null; bulletins: Bulletin[] } | 'loading' | 'error'>>({});
   let tsbAll = $state<Record<string, boolean>>({});   // per-VIN "show all" toggle
   let refs = $state<Record<string, Reference | 'loading' | 'error'>>({});
+  let digests = $state<Record<string, ComplaintDigest | null | 'loading' | 'error'>>({});
+  let showRecent = $state<Record<string, boolean>>({});
+  let digestErr = $state<Record<string, string>>({});
+  let askDigestPw = $state<string | null>(null);   // vin whose password prompt is open
+  let digestPw = $state('');
+  // Same typed-password gate as a refresh: a digest spends Bedrock money, so it
+  // must never fire from a stray click even though Access already let us in.
+  async function makeDigest(vin: string) {
+    const pw = digestPw; digestPw = ''; askDigestPw = null;
+    digests[vin] = 'loading'; digestErr[vin] = '';
+    try { digests[vin] = await api.digestComplaints(vin, pw); }
+    catch (e) {
+      digests[vin] = null;
+      const m = (e as Error).message;
+      digestErr[vin] = m === 'wrong-password' ? 'wrong password — not digested' : m === 'not-configured' ? 'no password configured on the server' : m.slice(0, 160);
+    }
+  }
+  const daysOld = (iso: string) => Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  // Tiny Markdown renderer for the digest: escape first, then headings / bullets / bold only.
+  function md(src: string): string {
+    const esc = src.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const out: string[] = []; let inList = false;
+    for (const raw of esc.split('\n')) {
+      const line = raw.trim();
+      const li = line.match(/^[-*]\s+(.*)$/);
+      if (li) { if (!inList) { out.push('<ul>'); inList = true; } out.push(`<li>${li[1]}</li>`); continue; }
+      if (inList) { out.push('</ul>'); inList = false; }
+      const h = line.match(/^#{1,3}\s+(.*)$/);
+      if (h) out.push(`<p class="md-h">${h[1]}</p>`);
+      else if (line) out.push(`<p>${line}</p>`);
+    }
+    if (inList) out.push('</ul>');
+    return out.join('').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  }
   const tsbDate = (d: string | null) => (d && d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}` : '—');
   const tsbType = (t: string) =>
     /warranty/i.test(t) ? 'warranty' : /campaign/i.test(t) ? 'campaign' : /over the air/i.test(t) ? 'OTA' : /emission/i.test(t) ? 'emissions' : /other/i.test(t) ? 'other' : 'TSB';
@@ -122,6 +156,10 @@
     if (!refs[vin]) {
       refs[vin] = 'loading';
       try { refs[vin] = await api.reference(vin); } catch { refs[vin] = 'error'; }
+    }
+    if (digests[vin] === undefined) {
+      digests[vin] = 'loading';
+      try { digests[vin] = await api.complaints(vin); } catch { digests[vin] = 'error'; }
     }
   }
 
@@ -433,6 +471,67 @@
                       </div>
                     {/if}
 
+                    <!-- NHTSA complaint narratives, digested by Claude per model-year -->
+                    {#if digests[l.vin] === 'loading'}
+                      <p class="muted">reading NHTSA complaints and digesting them… (about 15 s)</p>
+                    {:else if digests[l.vin] === 'error'}
+                      <p class="error">complaint digest unavailable</p>
+                    {:else if digests[l.vin] === null}
+                      <div class="bul">
+                        <p class="bul-head"><b>owner complaints (NHTSA)</b> <span class="muted">· {l.complaints ?? '?'} on file for this model-year, not digested yet</span></p>
+                        {#if askDigestPw === l.vin}
+                          <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
+                          <form class="pw-form" onsubmit={(e) => { e.preventDefault(); makeDigest(l.vin); }} onclick={(e) => e.stopPropagation()}>
+                            <!-- svelte-ignore a11y_autofocus -->
+                            <input type="password" placeholder="password to confirm (≈2¢)" bind:value={digestPw} autofocus />
+                            <button class="btn" type="submit">digest</button>
+                            <button class="btn" type="button" onclick={() => { askDigestPw = null; digestPw = ''; }}>cancel</button>
+                          </form>
+                        {:else}
+                          <button class="btn hist-btn" onclick={(e) => { e.stopPropagation(); askDigestPw = l.vin; }}>▸ digest owner complaints (≈2¢, ~15 s, covers every {l.year} {l.make} {l.model?.split(' ')[0]})</button>
+                        {/if}
+                        {#if digestErr[l.vin]}<p class="error">{digestErr[l.vin]}</p>{/if}
+                      </div>
+                    {:else if digests[l.vin]}
+                      {@const dg = digests[l.vin] as ComplaintDigest}
+                      <div class="bul digest">
+                        <p class="bul-head">
+                          <b>owner complaints (NHTSA) for {dg.year} {l.make} {l.model?.split(' ')[0]}</b>
+                          <span class="muted"> · {dg.n} filed under {dg.models.join(', ')}
+                            {#if dg.safety.crash || dg.safety.fire}· ⚠ {dg.safety.crash} crash, {dg.safety.fire} fire{/if}</span>
+                        </p>
+                        {#if dg.components.length}
+                          <p class="chips">{#each dg.components as [c, n]}<span class="badge dim">{c.toLowerCase()} {n}</span> {/each}</p>
+                        {/if}
+                        {#if dg.summary_md}
+                          <div class="md">{@html md(dg.summary_md)}</div>
+                          <p class="muted src">digest by {dg.model_id?.replace(/^us\.anthropic\./, '')} from the complaint narratives · {dg.fetched_at.slice(0, 10)}
+                            {#if daysOld(dg.fetched_at) >= 30}· <button class="link" onclick={(e) => { e.stopPropagation(); askDigestPw = l.vin; }}>re-digest ({daysOld(dg.fetched_at)} days old)</button>{/if}
+                            {#if dg.recent.length}
+                              · <button class="link" onclick={(e) => { e.stopPropagation(); showRecent[l.vin] = !showRecent[l.vin]; }}>{showRecent[l.vin] ? 'hide' : 'show'} the {dg.recent.length} most recent complaints</button>
+                            {/if}
+                          </p>
+                          {#if askDigestPw === l.vin}
+                            <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
+                            <form class="pw-form" onsubmit={(e) => { e.preventDefault(); makeDigest(l.vin); }} onclick={(e) => e.stopPropagation()}>
+                              <!-- svelte-ignore a11y_autofocus -->
+                              <input type="password" placeholder="password to confirm (≈2¢)" bind:value={digestPw} autofocus />
+                              <button class="btn" type="submit">re-digest</button>
+                              <button class="btn" type="button" onclick={() => { askDigestPw = null; digestPw = ''; }}>cancel</button>
+                            </form>
+                          {/if}
+                          {#if showRecent[l.vin]}
+                            {#each dg.recent as c (c.odi_number)}
+                              <p class="bul-row"><span class="muted">{(c.date_incident ?? '').slice(0, 10)} · {c.nhtsa_model} · {c.components?.toLowerCase()}{c.crash ? ' · crash' : ''}{c.fire ? ' · fire' : ''}</span>
+                                <span class="bul-sum">{c.summary.length > 400 ? c.summary.slice(0, 400) + '…' : c.summary}</span></p>
+                            {/each}
+                          {/if}
+                        {:else}
+                          <p class="muted">no complaints filed with NHTSA for this model-year.</p>
+                        {/if}
+                      </div>
+                    {/if}
+
                     <!-- Curated: what to ask the dealer + warranty terms -->
                     {#if refs[l.vin] && refs[l.vin] !== 'loading' && refs[l.vin] !== 'error'}
                       {@const ref = refs[l.vin] as Reference}
@@ -631,6 +730,13 @@
   .ref-ask { display: block; color: var(--green); }
   .ref-wty span { display: inline-block; margin-right: 14px; }
   .src { font-size: 11px; }
+  .src .link { background: none; border: 0; color: var(--cyan); font-family: var(--font-mono); font-size: 11px; cursor: pointer; padding: 0; }
+  .chips { margin: 2px 0 6px !important; }
+  .md :global(p) { margin: 3px 0; }
+  .md :global(.md-h) { color: var(--green); margin-top: 8px; font-weight: 500; }
+  .md :global(ul) { margin: 2px 0 4px 16px; padding: 0; }
+  .md :global(li) { margin: 2px 0; }
+  .md :global(b) { color: var(--text); }
   .src a { color: var(--cyan); margin-right: 8px; }
   tr.detail td { background: var(--panel); white-space: normal; }
   .detail-grid { display: flex; gap: 14px; padding: 6px 2px; }

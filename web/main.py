@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from car_search import db as csdb
-from car_search import bulletins, enrich, fetch, reference, vinaudit
+from car_search import bulletins, complaints, enrich, fetch, reference, vinaudit
 
 DB_PATH = os.environ.get("CAR_SEARCH_DB", "/data/car_search.db")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "build"
@@ -144,6 +144,56 @@ def bulletin_pdf(nhtsa_id: int) -> Any:
     if not url:
         return Response(status_code=404, content="NHTSA has not posted a PDF for this document")
     return RedirectResponse(url, status_code=302)
+
+
+@app.get("/api/complaints/{vin}")
+def listing_complaints(vin: str) -> Any:
+    """NHTSA complaint digest for this listing's model-year (see complaints.py).
+    404 until the CLI has digested that model-year."""
+    with _connect() as conn:
+        d = complaints.for_listing(conn, vin)
+    if d is None:
+        return Response(status_code=404, content="no complaint digest for this model-year yet")
+    return d
+
+
+class RefreshBody(BaseModel):
+    password: str = ""
+    include_new: bool = False   # also sweep new cars (~26 extra calls); opt-in only
+
+
+_digest_locks: dict[tuple, threading.Lock] = {}
+_digest_locks_guard = threading.Lock()
+
+
+@app.post("/api/complaints/{vin}/digest")
+def make_complaint_digest(vin: str, body: RefreshBody) -> Any:
+    """On demand: pull this listing's model-year complaints from NHTSA and digest
+    them with Claude on Bedrock (~15 s, ~2 cents). Serialized per model-year so
+    two clicks on sibling listings don't pay twice. Same typed-password gate as
+    a refresh, and it fails closed the same way: no APP_PASSWORD -> 503."""
+    if not REFRESH_PASSWORD:
+        return Response(status_code=503, content="no password configured — digests disabled")
+    if not secrets.compare_digest(body.password, REFRESH_PASSWORD):
+        return Response(status_code=403, content="password required to digest")
+    with _connect() as conn:
+        l = conn.execute("SELECT year, make, model FROM listings WHERE vin=?", (vin,)).fetchone()
+    if not l:
+        return Response(status_code=404, content="unknown vin")
+    key = (l["year"], (l["make"] or "").upper(), complaints.model_key(l["model"]))
+    with _digest_locks_guard:
+        lock = _digest_locks.setdefault(key, threading.Lock())
+    with lock:
+        with _connect() as conn:
+            existing = complaints.for_listing(conn, vin)
+            if existing and existing["fetched_at"] > (datetime.datetime.now(datetime.timezone.utc)
+                    - datetime.timedelta(minutes=5)).isoformat(timespec="seconds"):
+                return existing            # a sibling click just did it
+            try:
+                d = complaints.digest_for_listing(conn, vin)
+            except Exception as e:
+                return Response(status_code=502, content=f"digest failed: {type(e).__name__}: {e}")
+    return d if d is not None else Response(status_code=404, content="unknown vin")
 
 
 @app.get("/api/reference/{vin}")
@@ -265,11 +315,6 @@ def _run_refresh(include_new: bool = False):
         _refresh_state["last_error"] = f"{type(e).__name__}: {e}"
     finally:
         _refresh_state["running"] = False
-
-
-class RefreshBody(BaseModel):
-    password: str = ""
-    include_new: bool = False   # also sweep new cars (~26 extra calls); opt-in only
 
 
 @app.post("/api/refresh")

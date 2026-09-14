@@ -3,12 +3,15 @@
 `refresh --new` also sweeps new cars (~26 extra Marketcheck calls); without
 the flag only used/certified are refreshed. The host timer never passes it.
 `refresh` also re-reads the NHTSA bulletin files when they are older than
-CAR_SEARCH_TSB_DAYS (free, keyless); `bulletins` forces that alone."""
+CAR_SEARCH_TSB_DAYS (free, keyless); `bulletins` forces that alone. NHTSA
+complaint digests are NOT part of refresh — they are made on demand from the
+UI, one model-year at a time; `complaints [--force]` digests every model-year
+in bulk if that is ever wanted (Haiku on Bedrock, ~2 ¢ each)."""
 from __future__ import annotations
 
 import sys
 
-from . import bulletins, db, enrich, fetch
+from . import bulletins, complaints, db, enrich, fetch
 
 
 def main():
@@ -42,6 +45,10 @@ def main():
                     print(f"bulletins: {b['kept']} kept ({b['flagged']} flagged) from {b['scanned']} rows")
                 except Exception as e:  # never let NHTSA take the listings refresh down
                     print(f"WARN: bulletins refresh failed: {type(e).__name__} {e}")
+        elif cmd == "complaints":
+            c = complaints.refresh(conn, force="--force" in sys.argv)
+            print(f"complaints: {c['groups']} model-years digested ({c['complaints']} complaints, "
+                  f"{c['input_tokens']}+{c['output_tokens']} tokens); errors: {c['errors'] or 'none'}")
         elif cmd == "bulletins":
             b = bulletins.refresh(conn)
             print(f"bulletins: {b['kept']} kept ({b['flagged']} flagged) from {b['scanned']} rows in {b['spans']}")

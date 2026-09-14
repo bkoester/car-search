@@ -104,6 +104,29 @@ CREATE TABLE IF NOT EXISTS bulletins (
 );
 CREATE INDEX IF NOT EXISTS idx_bulletins_model ON bulletins(make, model_key, year);
 
+CREATE TABLE IF NOT EXISTS complaints (      -- NHTSA consumer complaints, full narratives
+    odi_number INTEGER PRIMARY KEY,
+    year INTEGER NOT NULL, make TEXT NOT NULL, model_key TEXT NOT NULL,   -- joins to listings like bulletins
+    nhtsa_model TEXT,              -- the NHTSA model it was filed under (CAMRY vs CAMRY HYBRID)
+    components TEXT, summary TEXT,
+    date_incident TEXT, date_filed TEXT,
+    crash INTEGER, fire INTEGER, injuries INTEGER, deaths INTEGER,
+    fetched_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_complaints_model ON complaints(year, make, model_key);
+
+CREATE TABLE IF NOT EXISTS complaint_summaries (   -- Claude digest per model-year
+    year INTEGER NOT NULL, make TEXT NOT NULL, model_key TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    models TEXT,                   -- JSON: NHTSA model names pulled
+    components TEXT,               -- JSON: top [component, count]
+    safety TEXT,                   -- JSON: crash/fire/injuries/deaths totals
+    summary_md TEXT,               -- the digest (NULL when n=0)
+    model_id TEXT, input_tokens INTEGER, output_tokens INTEGER,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (year, make, model_key)
+);
+
 CREATE TABLE IF NOT EXISTS meta (          -- small key/value store (bulletins_fetched_at, ...)
     key TEXT PRIMARY KEY, value TEXT
 );

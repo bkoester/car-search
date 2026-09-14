@@ -7,7 +7,7 @@ name = "car-search"
 version = "0.1.0"
 description = "Used hybrid/PHEV sedan tracker: Marketcheck listings + NHTSA/EPA ratings"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["anthropic[bedrock]>=1.5"]   # complaints digests on Bedrock (instance role)
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
