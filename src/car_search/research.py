@@ -140,6 +140,10 @@ def save_result(conn, job_id: int, payload: dict) -> dict:
     if not job:
         raise KeyError(f"no research job {job_id}")
     text = (payload.get("result") or "").strip()
+    # Models sometimes narrate ("Writing the dossier now.") before the first
+    # heading even when told not to; keep only the dossier.
+    if "\n## " in text and not text.startswith("## "):
+        text = text[text.index("\n## ") + 1:]
     if payload.get("is_error") or not text:
         return fail(conn, job_id, payload.get("result") or "empty result")
     sources = [ln.strip() for ln in text.split("\n") if "http" in ln and ln.strip()[:1].isdigit()]
