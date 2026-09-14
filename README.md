@@ -102,6 +102,29 @@ couple of dollars). The expanded listing
 row shows the digest, component chips, crash/fire totals and the eight most
 recent narratives; `/api/complaints/{vin}` serves it (404 until digested).
 
+## Charge times (plug-ins)
+
+The EPA record already pulled for MPG and range carries `charge240` (hours to
+full at 240 V) — populated for every plug-in — and `charge120`, which the EPA
+leaves blank for most cars. Both are stored on `ratings` and shown for PHEV
+listings only (an HEV's EPA match can land on its plug-in sibling's record, so
+the SELECT masks them for HEVs). `backfill_charge` re-reads the EPA for
+plug-in rows cached before the columns existed; it runs inside `enrich_missing`.
+BMW/Mercedes names ("5 Series" vs the EPA's "530e xDrive Sedan") are matched by
+series digit. The research dossier brief also asks for the manufacturer's 120 V
+and 240 V times.
+
+## Recently removed ("gone" view)
+
+Cars that vanish from the feed are never deleted: `active=0`, `last_seen` is
+the removal date, and price history, marks, digests and bulletins survive. The
+"gone" view (`/api/removed?days=`) lists cars that left in the last 7–90 days
+with final asking price, first price and the drop, days tracked by this app
+(and the dealer's own days-on-market when larger), miles, condition and dealer
+— the nearest thing to sold-price data the free tier allows. Marketcheck does
+not say whether a car sold, was pulled or was relisted; the per-car market
+history (1 API call) shows a VIN that reappears elsewhere.
+
 ## Stars, notes and viewed history
 
 Every row has a star; starred cars stay in the "★ starred" filter even after

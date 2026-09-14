@@ -111,6 +111,10 @@ def listings(
     sql = f"""
         SELECT l.*, r.nhtsa_overall, r.complaints, r.recalls,
                r.epa_combined_mpg, r.epa_type, r.epa_electric_range,
+               -- charge times only make sense on a plug-in; the EPA match for an HEV
+               -- can land on the PHEV sibling's record (Prius -> Prius Prime)
+               CASE WHEN l.powertrain='PHEV' THEN r.epa_charge240 END AS epa_charge240,
+               CASE WHEN l.powertrain='PHEV' THEN r.epa_charge120 END AS epa_charge120,
                (SELECT COUNT(DISTINCT b.nhtsa_id) FROM bulletins b WHERE b.make=UPPER(l.make)
                   AND b.model_key=UPPER(SUBSTR(l.model, 1, INSTR(l.model || ' ', ' ') - 1))
                   AND (b.year=l.year OR b.year IS NULL)) AS tsb_n,
@@ -280,6 +284,38 @@ def listing_reference(vin: str) -> Any:
     return reference.for_vehicle(l["make"], l["model"])
 
 
+@app.get("/api/removed")
+def removed(
+    days: int = Query(30),
+    powertrain: Optional[str] = None, condition: Optional[str] = None, model: Optional[str] = None,
+) -> dict[str, Any]:
+    """Cars that dropped out of the feed in the last `days`: final asking price,
+    how long they were listed, and how the price moved — the nearest thing to
+    sold-price data the free tier allows. Marketcheck never says why a car
+    left (sold, pulled, relisted), so this is a signal, not a record."""
+    where, args = ["l.active=0", "l.last_seen >= datetime('now', ?)"], [f"-{int(days)} days"]
+    if powertrain in ("HEV", "PHEV"):
+        where.append("l.powertrain=?"); args.append(powertrain)
+    if condition in ("new", "certified", "used"):
+        where.append("l.condition=?"); args.append(condition)
+    if model:
+        where.append("(l.make || ' ' || l.model)=?"); args.append(model)
+    sql = f"""
+        SELECT l.vin, l.year, l.make, l.model, l.trim, l.powertrain, l.condition, l.price, l.miles,
+               l.dealer_name, l.dealer_city, l.distance_mi, l.listing_url, l.first_seen, l.last_seen, l.dom,
+               CAST(julianday(l.last_seen) - julianday(l.first_seen) AS INTEGER) AS days_tracked,
+               (SELECT price FROM price_history p WHERE p.vin=l.vin ORDER BY seen_at LIMIT 1) AS first_price,
+               (SELECT COUNT(*) FROM price_history p WHERE p.vin=l.vin) AS price_points,
+               COALESCE(m.starred, 0) AS starred, m.note, COALESCE(m.view_count, 0) AS view_count
+        FROM listings l LEFT JOIN marks m ON m.vin = l.vin
+        WHERE {' AND '.join(where)}
+        ORDER BY l.last_seen DESC LIMIT 1000"""
+    with _connect() as conn:
+        rows = [dict(r) for r in conn.execute(sql, args)]
+        total = conn.execute("SELECT COUNT(*) FROM listings WHERE active=0 AND last_seen >= datetime('now', ?)", (f"-{int(days)} days",)).fetchone()[0]
+    return {"count": len(rows), "total": total, "days": days, "listings": rows}
+
+
 @app.get("/api/plot")
 def plot_rows() -> dict[str, Any]:
     """Every active listing, compact, for the client-side plots page. No LIMIT:
@@ -320,8 +356,9 @@ def stats() -> dict[str, Any]:
         """).fetchone()[0]
         va_used = vinaudit.calls_used(conn)
         starred = conn.execute("SELECT COUNT(*) FROM marks WHERE starred=1").fetchone()[0]
+        removed_30d = conn.execute("SELECT COUNT(*) FROM listings WHERE active=0 AND last_seen >= datetime('now', '-30 days')").fetchone()[0]
     return {
-        "starred": starred,
+        "starred": starred, "removed_30d": removed_30d,
         "active": totals["n"], "hev": totals["hev"], "phev": totals["phev"],
         "new_cars": totals["new_cars"] or 0, "certified": totals["certified"] or 0,
         "used": totals["used"] or 0,

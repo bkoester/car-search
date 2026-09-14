@@ -28,7 +28,8 @@ NHTSA_RECALLS = "https://api.nhtsa.gov/recalls/recallsByVehicle"
 EPA = "https://www.fueleconomy.gov/ws/rest"
 
 PT_PREFER = {
-    "PHEV": re.compile(r"phev|plug|prime|energi", re.I),
+    # BMW/Mercedes plug-ins carry no "plug" in the EPA name: 330e, 530e xDrive, S 580e
+    "PHEV": re.compile(r"phev|plug|prime|energi|\b\d{2,3}e\b", re.I),
     "HEV": re.compile(r"hev|hybrid", re.I),
 }
 
@@ -101,6 +102,10 @@ def _epa(year: int, make: str, model: str, powertrain: str) -> dict:
         base = (model or "").lower()
         cands = [m for m in _epa_models(year, make) if base and base.split()[0] in m.lower()
                  and (base in m.lower() or m.lower() in base or base.split()[0] == m.lower().split()[0])]
+        # Marketcheck says "5 Series"; the EPA lists "530e xDrive Sedan", "540i Sedan"...
+        series = re.match(r"^(\d)\s*series$", base)
+        if series:
+            cands = [m for m in _epa_models(year, make) if re.match(rf"^{series.group(1)}\d\d", m)]
         if not cands:
             return {}
         pref = PT_PREFER.get(powertrain or "")
@@ -121,14 +126,43 @@ def _epa(year: int, make: str, model: str, powertrain: str) -> dict:
                 rng = 0
             mpg = int(v.get("comb08") or 0)
             if mpg:
+                def hours(k):
+                    try:
+                        h = float(v.get(k) or 0)
+                    except (ValueError, TypeError):
+                        h = 0.0
+                    return h or None      # EPA writes 0.0 when it has no figure
                 return {
                     "epa_combined_mpg": mpg,
                     "epa_type": v.get("atvType") or None,
                     "epa_electric_range": rng or None,
+                    "epa_charge240": hours("charge240"),   # hours to full at 240 V
+                    "epa_charge120": hours("charge120"),   # usually blank at the EPA
                 }
     except Exception:
         pass
     return {}
+
+
+def backfill_charge(conn, limit: int = 30) -> int:
+    """Ratings rows cached before the charge-time columns existed: re-read the
+    EPA record for plug-ins that have a range but no 240 V figure yet."""
+    rows = conn.execute("""SELECT year, make, model, powertrain FROM ratings
+        WHERE epa_charge240 IS NULL AND epa_electric_range IS NOT NULL
+          AND (powertrain='PHEV' OR epa_type LIKE 'Plug%') LIMIT ?""", (limit,)).fetchall()
+    n = 0
+    for r in rows:
+        data = _epa(r["year"], r["make"], r["model"], r["powertrain"] or "")
+        if data.get("epa_charge240"):
+            conn.execute("UPDATE ratings SET epa_charge240=?, epa_charge120=? WHERE year=? AND make=? AND model=? AND powertrain=?",
+                         (data["epa_charge240"], data.get("epa_charge120"), r["year"], r["make"], r["model"], r["powertrain"] or ""))
+            n += 1
+        else:  # nothing at the EPA either: mark so we stop asking
+            conn.execute("UPDATE ratings SET epa_charge240=0 WHERE year=? AND make=? AND model=? AND powertrain=?",
+                         (r["year"], r["make"], r["model"], r["powertrain"] or ""))
+        conn.commit()
+        time.sleep(0.2)
+    return n
 
 
 def enrich_missing(conn, limit: int = 40) -> int:
@@ -148,12 +182,14 @@ def enrich_missing(conn, limit: int = 40) -> int:
         conn.execute("""INSERT OR REPLACE INTO ratings
             (year, make, model, powertrain, nhtsa_overall, nhtsa_front, nhtsa_side,
              nhtsa_rollover, complaints, recalls, epa_combined_mpg, epa_type,
+             epa_charge240, epa_charge120,
              epa_electric_range, fetched_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (y, mk, md, pt, data.get("nhtsa_overall"), data.get("nhtsa_front"),
              data.get("nhtsa_side"), data.get("nhtsa_rollover"), data.get("complaints"),
              data.get("recalls"), data.get("epa_combined_mpg"), data.get("epa_type"),
+             data.get("epa_charge240"), data.get("epa_charge120"),
              data.get("epa_electric_range"), now))
         conn.commit()
         time.sleep(0.4)
-    return len(rows)
+    return len(rows) + backfill_charge(conn)

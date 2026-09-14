@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type Bulletin, type ComplaintDigest, type HistoryStint, type Listing, type Reference, type Research, type Stats, type TitleReport } from '$lib/api';
+  import { api, type Bulletin, type ComplaintDigest, type HistoryStint, type Listing, type Reference, type Removed, type Research, type Stats, type TitleReport } from '$lib/api';
   import StatCard from '$lib/components/StatCard.svelte';
 
   let stats = $state<Stats | null>(null);
@@ -23,7 +23,23 @@
   let sortKey = $state<keyof Listing | 'stars'>('price');
   let sortDir = $state(1);
 
-  let view = $state<'table' | 'map'>('table');
+  let view = $state<'table' | 'map' | 'removed'>('table');
+  // Recently removed: cars that left the feed (sold, pulled, relisted — Marketcheck
+  // never says which). Same filters as the list; its own days window.
+  let removedDays = $state(30);
+  let removed = $state<Removed[]>([]);
+  let removedTotal = $state(0);
+  async function loadRemoved() {
+    const p = new URLSearchParams();
+    if (powertrain) p.set('powertrain', powertrain);
+    if (condition) p.set('condition', condition);
+    if (model) p.set('model', model);
+    p.set('days', String(removedDays));
+    try { const r = await api.removed(p.toString()); removed = r.listings; removedTotal = r.total; } catch (e) { error = String(e); }
+  }
+  $effect(() => { if (view === 'removed') { removedDays; loadRemoved(); } });
+  const chargeStr = (l: { epa_charge240: number | null; epa_charge120: number | null }) =>
+    l.epa_charge240 ? `${l.epa_charge240} h @ 240 V${l.epa_charge120 ? ` · ${l.epa_charge120} h @ 120 V` : ''}` : '';
   let expanded = $state<string | null>(null);
   let history = $state<Record<string, { seen_at: string; price: number }[]>>({});
   let vinHist = $state<Record<string, HistoryStint[] | 'loading' | 'error'>>({});
@@ -75,11 +91,12 @@
   const pollers: Record<string, ReturnType<typeof setInterval>> = {};
   function watchResearch(vin: string) {
     if (pollers[vin]) return;
+    let ticks = 0;   // give up after ~40 minutes: the worker is down or the job is dead
     pollers[vin] = setInterval(async () => {
       try {
         const r = await api.research(vin);
         research[vin] = r;
-        if (!r.job || r.job.status === 'done' || r.job.status === 'failed') { clearInterval(pollers[vin]); delete pollers[vin]; }
+        if (!r.job || r.job.status === 'done' || r.job.status === 'failed' || ++ticks > 160) { clearInterval(pollers[vin]); delete pollers[vin]; }
       } catch { /* keep polling */ }
     }, 15000);
   }
@@ -166,6 +183,7 @@
       const [s, l] = await Promise.all([api.stats(), api.listings(qs())]);
       stats = s;
       rows = l.listings;
+      if (view === 'removed') await loadRemoved();
     } catch (e) {
       error = String(e);
     } finally {
@@ -428,6 +446,7 @@
   <div class="view-toggle">
     <button class:active={view === 'table'} onclick={() => (view = 'table')}>list</button>
     <button class:active={view === 'map'} onclick={() => (view = 'map')}>map</button>
+    <button class:active={view === 'removed'} onclick={() => (view = 'removed')} title="cars that left the feed recently">gone{stats?.removed_30d ? ` (${stats.removed_30d})` : ''}</button>
   </div>
 </div>
 
@@ -470,7 +489,7 @@
             <td><span class="pt {l.powertrain}">{l.powertrain}</span></td>
             <td><span class="cond {l.condition}">{l.condition === 'certified' ? 'cpo' : (l.condition ?? '—')}</span></td>
             <td>{l.epa_combined_mpg ?? '—'}</td>
-            <td>{l.epa_electric_range ? l.epa_electric_range + ' mi' : '—'}</td>
+            <td title={chargeStr(l)}>{l.epa_electric_range ? l.epa_electric_range + ' mi' : '—'}{#if l.epa_charge240}<span class="muted charge">&nbsp;· {l.epa_charge240} h</span>{/if}</td>
             <td class="stars">{l.nhtsa_overall ? '★'.repeat(Number(l.nhtsa_overall)) : '—'}</td>
             <td>{l.recalls ?? '—'}</td>
             <td>{l.dom ?? '—'}</td>
@@ -504,6 +523,7 @@
                     {#if history[l.vin]?.length > 1}
                       <p class="price-hist">price: {history[l.vin].map((h) => money(h.price)).join(' → ')}</p>
                     {/if}
+                    {#if l.epa_charge240}<p class="muted">charging (EPA): {chargeStr(l)}{#if !l.epa_charge120} · 120 V not published by the EPA; roughly 2.5–3× the 240 V time on a standard outlet{/if}</p>{/if}
                     {#if l.complaints != null}<p class="muted">NHTSA complaints (model yr): {l.complaints}</p>{/if}
 
                     <!-- NHTSA manufacturer communications: bulletins, campaigns, warranty extensions -->
@@ -736,6 +756,44 @@
   </div>
 {/if}
 
+{#if view === 'removed' && !loading}
+  <p class="muted count-line">
+    {removed.length} cars left the feed in the last
+    <select class="inline" bind:value={removedDays}>
+      <option value={7}>7</option><option value={14}>14</option><option value={30}>30</option><option value={60}>60</option><option value={90}>90</option>
+    </select> days{removedTotal !== removed.length ? ` (${removedTotal} across all models)` : ''}
+    · final asking price and days listed — Marketcheck does not say whether a car sold, was pulled, or was relisted
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>★</th><th>gone</th><th>listed</th><th>yr</th><th>model</th><th>trim</th><th>final price</th><th>first price</th><th>miles</th><th>pt</th><th>cond</th><th>dist</th><th>dealer</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each removed as r (r.vin)}
+          <tr class:starred={!!r.starred}>
+            <td class="star">{r.starred ? '★' : ''}</td>
+            <td>{r.last_seen.slice(0, 10)}</td>
+            <td title="days between first and last sighting by this app{r.dom != null ? `; dealer's own days-on-market was ${r.dom}` : ''}">{r.days_tracked} d{#if r.dom != null && r.dom > r.days_tracked}<span class="muted"> ({r.dom})</span>{/if}</td>
+            <td>{r.year}</td>
+            <td class="model">{r.make} {r.model}</td>
+            <td class="muted">{r.trim ?? '—'}</td>
+            <td class="price">{money(r.price)}</td>
+            <td class="muted">{#if r.first_price && r.first_price !== r.price}{money(r.first_price)} <span class:drop={r.price != null && r.first_price > r.price}>({r.price != null && r.first_price > r.price ? '−' : '+'}{money(Math.abs((r.price ?? 0) - r.first_price))})</span>{:else}—{/if}</td>
+            <td>{fmt(r.miles)}</td>
+            <td><span class="pt {r.powertrain}">{r.powertrain}</span></td>
+            <td><span class="cond {r.condition}">{r.condition === 'certified' ? 'cpo' : (r.condition ?? '—')}</span></td>
+            <td>{r.distance_mi != null ? Math.round(r.distance_mi) + ' mi' : '—'}</td>
+            <td class="muted dealer">{r.dealer_name} · {r.dealer_city}{#if r.note} · <span title={r.note}>📝</span>{/if}{#if r.listing_url} · <a href={r.listing_url} target="_blank" rel="noopener">↗</a>{/if}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+{/if}
+
 <div class="map-wrap" style:display={view === 'map' ? 'block' : 'none'}>
   <div class="map-el" bind:this={mapEl}></div>
   <div class="map-legend">
@@ -844,6 +902,9 @@
   .ref-ask { display: block; color: var(--green); }
   .ref-wty span { display: inline-block; margin-right: 14px; }
   .src { font-size: 11px; }
+  .charge { font-size: 10px; }
+  select.inline { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 4px; font-family: var(--font-mono); font-size: 11px; }
+  .drop { color: var(--green); }
   .fold { background: none; border: 0; padding: 0; color: var(--text); font-family: var(--font-mono); font-size: 12px; cursor: pointer; text-align: left; }
   .fold:hover b { color: var(--green); }
   .fold .caret { color: var(--muted); margin-right: 4px; }

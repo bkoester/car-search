@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS ratings (
     nhtsa_overall TEXT, nhtsa_front TEXT, nhtsa_side TEXT, nhtsa_rollover TEXT,
     complaints INTEGER, recalls INTEGER,
     epa_combined_mpg INTEGER, epa_type TEXT, epa_electric_range INTEGER,
+    epa_charge240 REAL,            -- hours to full at 240 V (EPA); NULL when not a plug-in
+    epa_charge120 REAL,            -- hours at 120 V; EPA leaves this blank for most cars
     fetched_at TEXT NOT NULL,
     PRIMARY KEY (year, make, model, powertrain)
 );
@@ -195,6 +197,10 @@ def init(path: str | None = None):
             # Every row before this column existed came from a car_type=used
             # sweep; the next refresh promotes the certified ones.
             conn.execute("UPDATE listings SET condition='used'")
+        r_have = {r[1] for r in conn.execute("PRAGMA table_info(ratings)")}
+        for col in ("epa_charge240", "epa_charge120"):
+            if col not in r_have:
+                conn.execute(f"ALTER TABLE ratings ADD COLUMN {col} REAL")
         va_have = {r[1] for r in conn.execute("PRAGMA table_info(vinaudit_reports)")}
         if "raw" not in va_have:
             conn.execute("ALTER TABLE vinaudit_reports ADD COLUMN raw TEXT")

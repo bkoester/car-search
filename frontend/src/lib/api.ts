@@ -35,6 +35,8 @@ export interface Listing {
 	epa_combined_mpg: number | null;
 	epa_type: string | null;
 	epa_electric_range: number | null;
+	epa_charge240: number | null;   // hours to full at 240 V (EPA), plug-ins only
+	epa_charge120: number | null;
 	carfax_1_owner: number | null;
 	carfax_clean_title: number | null;
 	dom: number | null;
@@ -85,6 +87,15 @@ export interface ComplaintDigest {
 	model_id: string | null;
 	fetched_at: string;
 	recent: { odi_number: number; nhtsa_model: string; components: string; summary: string; date_incident: string; crash: number; fire: number }[];
+}
+
+/** A car that dropped out of the feed — see /api/removed. */
+export interface Removed {
+	vin: string; year: number | null; make: string | null; model: string | null; trim: string | null;
+	powertrain: 'HEV' | 'PHEV' | null; condition: string | null; price: number | null; miles: number | null;
+	dealer_name: string | null; dealer_city: string | null; distance_mi: number | null; listing_url: string | null;
+	first_seen: string; last_seen: string; dom: number | null; days_tracked: number;
+	first_price: number | null; price_points: number; starred: number; note: string | null; view_count: number;
 }
 
 /** Curated per-make reference: what to ask a dealer, and the warranty terms. */
@@ -159,6 +170,7 @@ export interface Stats {
 	used: number;
 	new_7d: number;
 	starred: number;
+	removed_30d: number;
 	price_changes_7d: number;
 	models: ModelStat[];
 	last_refresh: { note?: string | null; [k: string]: unknown } | null;
@@ -176,6 +188,7 @@ export const api = {
 	stats: () => get<Stats>('/stats'),
 	listings: (qs: string) => get<{ count: number; listings: Listing[] }>(`/listings?${qs}`),
 	plot: () => get<{ count: number; listings: PlotRow[] }>('/plot'),
+	removed: (qs: string) => get<{ count: number; total: number; days: number; listings: Removed[] }>(`/removed?${qs}`),
 	bulletins: (vin: string) =>
 		get<{ vin: string; count: number; fetched_at: string | null; bulletins: Bulletin[] }>(`/bulletins/${vin}`),
 	reference: (vin: string) => get<Reference>(`/reference/${vin}`),

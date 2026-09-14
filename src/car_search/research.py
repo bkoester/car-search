@@ -80,7 +80,7 @@ Three sentences: what this model-year is known for, the one thing most likely to
 ## Known problems by year
 Problems reported for this generation, which model years are affected, and whether/when a fix or revision landed. Distinguish the hybrid from any gas version.
 ## Hybrid system
-Traction battery, inverter/power electronics, coolant loops, 12V battery, charging (if PHEV): real-world longevity, failure reports, replacement cost ranges, and the warranty that applies to a second owner.
+Traction battery, inverter/power electronics, coolant loops, 12V battery, charging (if PHEV): real-world longevity, failure reports, replacement cost ranges, and the warranty that applies to a second owner. For a plug-in, also give the manufacturer's stated charge times from empty at 120 V and at 240 V and the onboard charger rating in kW.
 ## Trims and what to pay for
 Differences between the trims on the lot (features, drivetrain, wheel/tire and range differences) and which are worth the money.
 ## Check at purchase
