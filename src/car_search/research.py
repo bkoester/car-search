@@ -62,6 +62,18 @@ def build_prompt(conn, year: int, make: str, model_key_: str) -> str:
         ctx.append("\nNHTSA-filed manufacturer bulletins we already have (flagged: coolant loop / HV battery / warranty):\n" +
                    "\n".join(f"- {r['comm_type']} {r['tsb_id']}: {(r['summary'] or '')[:160]}" for r in b))
     try:
+        from . import hldi as _hldi
+        pt = pts[0] if pts else None
+        h = _hldi.for_vehicle(conn, make, model_key_, year, pt)
+        if h:
+            ctx.append(f"\nIIHS-HLDI insurance losses for '{h['vehicle']}' ({h['span']} model years), % vs the all-vehicle average: "
+                       f"overall {h['all_pct']:+d}%, collision {h['collision_pct']:+d}%, property damage {h['property_damage_pct']:+d}%, "
+                       f"comprehensive {h['comprehensive_pct']:+d}%, PIP {h['pip_pct']:+d}%, medical {h['med_pay_pct']:+d}%, bodily injury {h['bodily_injury_pct']:+d}%."
+                       if all(h[k] is not None for k in ('all_pct','collision_pct','property_damage_pct','comprehensive_pct','pip_pct','med_pay_pct','bodily_injury_pct'))
+                       else f"\nIIHS-HLDI insurance losses exist for '{h['vehicle']}' ({h['span']}): collision {h['collision_pct']}%, comprehensive {h['comprehensive_pct']}% vs average.")
+    except Exception:
+        pass
+    try:
         from . import reference
         ref = reference.for_vehicle(make, model_key_)
         items = ref.get("maintenance", [])[:4]
@@ -86,7 +98,7 @@ Differences between the trims on the lot (features, drivetrain, wheel/tire and r
 ## Check at purchase
 A short checklist specific to this model-year: what to inspect, test-drive, and ask the dealer for, beyond generic used-car advice.
 ## Ownership cost
-Maintenance intervals and typical costs, fuel/electric economy in practice, anything notable about insurance or parts.
+Maintenance intervals and typical costs, fuel/electric economy in practice, parts availability. For insurance: cite the IIHS-HLDI insurance-loss results for this model if given above or if you can find them, and one or two published average annual premium estimates for this model-year (e.g. Insurify, The Zebra, NerdWallet, CarEdge) with their sources — label them clearly as published estimates, not quotes, and say what they assume if the source says.
 ## Sources
 Numbered list of the URLs you actually used, one per line. Cite them inline above as [n].
 

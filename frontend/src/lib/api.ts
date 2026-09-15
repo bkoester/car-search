@@ -98,6 +98,14 @@ export interface Removed {
 	first_price: number | null; price_points: number; starred: number; note: string | null; view_count: number;
 }
 
+/** IIHS-HLDI insurance losses for a model, % vs the all-vehicle average — see hldi.py. */
+export interface Hldi {
+	vehicle: string; span: string; class_name: string; size_name: string;
+	all_pct: number | null; collision_pct: number | null; property_damage_pct: number | null; comprehensive_pct: number | null;
+	pip_pct: number | null; med_pay_pct: number | null; bodily_injury_pct: number | null;
+	grades: Record<string, string | null>; fetched_at: string;
+}
+
 /** Curated per-make reference: what to ask a dealer, and the warranty terms. */
 export interface Reference {
 	make: string;
@@ -192,6 +200,12 @@ export const api = {
 	bulletins: (vin: string) =>
 		get<{ vin: string; count: number; fetched_at: string | null; bulletins: Bulletin[] }>(`/bulletins/${vin}`),
 	reference: (vin: string) => get<Reference>(`/reference/${vin}`),
+	hldi: async (vin: string) => {
+		const r = await fetch(`${BASE}/hldi/${vin}`);
+		if (r.status === 404) return null;
+		if (!r.ok) throw new Error(`${r.status}`);
+		return r.json() as Promise<Hldi>;
+	},
 	setMark: async (vin: string, body: { starred?: boolean; note?: string }) => {
 		const r = await fetch(`${BASE}/marks/${vin}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 		if (!r.ok) throw new Error(`${r.status}`);

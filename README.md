@@ -125,6 +125,24 @@ with final asking price, first price and the drop, days tracked by this app
 not say whether a car sold, was pulled or was relisted; the per-car market
 history (1 API call) shows a VIN that reappears elsewhere.
 
+## Insurance losses (IIHS-HLDI)
+
+There is no free source of insurance *quotes*, but HLDI publishes how much
+insurers paid out per model relative to the all-vehicle average (100) for six
+coverages plus an overall index. `hldi.py` reads the JSON behind
+iihs.org's "insurance losses by make and model" page (`POST
+/api/hldilosses/getviewmodel`): one call per three-model-year span x class x
+size, ~300 calls, a few minutes, refreshed every `CAR_SEARCH_HLDI_DAYS` (90)
+from `refresh`, or on demand with `python -m car_search.cli hldi`. A listing
+matches rows whose HLDI name starts with its make + model first word (BMW
+"330e" -> "3 series") inside a span containing its year; the powertrain picks
+the hybrid / plug-in variant when HLDI splits it out; the newest span wins.
+Shown as one line in the expanded row, coloured by HLDI's own grade, and
+handed to the research dossier, whose ownership-cost section now asks for
+these figures plus one or two published average-premium estimates with
+sources, labelled as estimates. HLDI lags 2-3 years, so the newest model years
+have nothing.
+
 ## Stars, notes and viewed history
 
 Every row has a star; starred cars stay in the "★ starred" filter even after
@@ -174,6 +192,7 @@ are never cached.
 | `bulletins` | NHTSA manufacturer communications for tracked make/models | replaced on each re-read (weekly) |
 | `complaints`, `complaint_summaries` | NHTSA complaint narratives per model-year and their Claude digest | re-pulled and re-digested every 30 days |
 | `marks` | stars, notes, view counts per VIN | kept |
+| `hldi_losses` | IIHS-HLDI insurance-loss indices per model and span | replaced every 90 days |
 | `research_jobs`, `dossiers` | Claude Code research queue and the dossier per model-year | kept; re-run on request |
 
 `vin_history` merges rather than overwrites because Marketcheck returns

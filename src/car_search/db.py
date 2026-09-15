@@ -156,6 +156,17 @@ CREATE TABLE IF NOT EXISTS dossiers (        -- Claude Code web-research dossier
     PRIMARY KEY (year, make, model_key)
 );
 
+CREATE TABLE IF NOT EXISTS hldi_losses (     -- IIHS-HLDI insurance losses, % vs all-vehicle average
+    year_from INTEGER NOT NULL, year_to INTEGER NOT NULL,
+    class_id INTEGER NOT NULL, class_name TEXT, size_id INTEGER NOT NULL, size_name TEXT,
+    vehicle TEXT NOT NULL,         -- HLDI's name: "Honda Accord hybrid", "BMW 3 series 4dr"
+    all_pct INTEGER, collision_pct INTEGER, property_damage_pct INTEGER, comprehensive_pct INTEGER,
+    pip_pct INTEGER, med_pay_pct INTEGER, bodily_injury_pct INTEGER,
+    grades TEXT,                   -- JSON: HLDI's display class per coverage (better/average/worse/...)
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (year_from, class_id, size_id, vehicle)
+);
+
 CREATE TABLE IF NOT EXISTS meta (          -- small key/value store (bulletins_fetched_at, ...)
     key TEXT PRIMARY KEY, value TEXT
 );

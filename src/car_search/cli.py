@@ -13,7 +13,7 @@ import sys
 
 import json
 
-from . import bulletins, complaints, db, enrich, fetch, research
+from . import bulletins, complaints, db, enrich, fetch, hldi, research
 
 
 def main():
@@ -41,6 +41,12 @@ def main():
                 print(f"WARN: {w}")
             for e in stats.get("errors", []):
                 print(f"ERROR: {e}")
+            if hldi.stale(conn):
+                try:
+                    h = hldi.refresh(conn, log=lambda m: None)
+                    print(f"hldi: {h['rows']} insurance-loss rows from {h['calls']} calls; errors: {len(h['errors'])}")
+                except Exception as e:  # IIHS trouble must not fail the listings refresh
+                    print(f"WARN: hldi refresh failed: {type(e).__name__} {e}")
             if bulletins.stale(conn):
                 try:
                     b = bulletins.refresh(conn)
@@ -62,6 +68,9 @@ def main():
             c = complaints.refresh(conn, force="--force" in sys.argv)
             print(f"complaints: {c['groups']} model-years digested ({c['complaints']} complaints, "
                   f"{c['input_tokens']}+{c['output_tokens']} tokens); errors: {c['errors'] or 'none'}")
+        elif cmd == "hldi":
+            h = hldi.refresh(conn)
+            print(f"hldi: {h['rows']} rows from {h['calls']} calls; errors: {h['errors'] or 'none'}")
         elif cmd == "bulletins":
             b = bulletins.refresh(conn)
             print(f"bulletins: {b['kept']} kept ({b['flagged']} flagged) from {b['scanned']} rows in {b['spans']}")

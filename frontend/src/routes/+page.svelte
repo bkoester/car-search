@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type Bulletin, type ComplaintDigest, type HistoryStint, type Listing, type Reference, type Removed, type Research, type Stats, type TitleReport } from '$lib/api';
+  import { api, type Bulletin, type ComplaintDigest, type Hldi, type HistoryStint, type Listing, type Reference, type Removed, type Research, type Stats, type TitleReport } from '$lib/api';
   import StatCard from '$lib/components/StatCard.svelte';
 
   let stats = $state<Stats | null>(null);
@@ -49,6 +49,9 @@
   let tsbOpen = $state<Record<string, boolean>>({});  // per-VIN: bulletin list expanded (collapsed by default)
   let refs = $state<Record<string, Reference | 'loading' | 'error'>>({});
   let digests = $state<Record<string, ComplaintDigest | null | 'loading' | 'error'>>({});
+  let hldis = $state<Record<string, Hldi | null | 'loading' | 'error'>>({});
+  const HLDI_COVS: [keyof Hldi, string][] = [['collision_pct', 'collision'], ['property_damage_pct', 'property damage'], ['comprehensive_pct', 'comprehensive'], ['pip_pct', 'injury (PIP)'], ['med_pay_pct', 'medical'], ['bodily_injury_pct', 'bodily injury']];
+  const pct = (v: number | null) => (v == null ? '—' : (v > 0 ? '+' : '') + v + '%');
   let showRecent = $state<Record<string, boolean>>({});
   let digestErr = $state<Record<string, string>>({});
   let askDigestPw = $state<string | null>(null);   // vin whose password prompt is open
@@ -232,6 +235,10 @@
     if (!refs[vin]) {
       refs[vin] = 'loading';
       try { refs[vin] = await api.reference(vin); } catch { refs[vin] = 'error'; }
+    }
+    if (hldis[vin] === undefined) {
+      hldis[vin] = 'loading';
+      try { hldis[vin] = await api.hldi(vin); } catch { hldis[vin] = 'error'; }
     }
     if (digests[vin] === undefined) {
       digests[vin] = 'loading';
@@ -525,6 +532,20 @@
                     {/if}
                     {#if l.epa_charge240}<p class="muted">charging (EPA): {chargeStr(l)}{#if !l.epa_charge120} · 120 V not published by the EPA; roughly 2.5–3× the 240 V time on a standard outlet{/if}</p>{/if}
                     {#if l.complaints != null}<p class="muted">NHTSA complaints (model yr): {l.complaints}</p>{/if}
+
+                    <!-- IIHS-HLDI insurance losses: the vehicle half of a premium, relative to all cars -->
+                    {#if hldis[l.vin] && hldis[l.vin] !== 'loading' && hldis[l.vin] !== 'error'}
+                      {@const h = hldis[l.vin] as Hldi}
+                      <p class="hldi">
+                        <b>insurance losses</b> <span class="muted">(IIHS-HLDI, {h.vehicle}, {h.span} model years, vs. all vehicles)</span>
+                        {#if h.all_pct != null}· <span class="g {h.grades.all ?? ''}">overall {pct(h.all_pct)}</span>{/if}
+                        {#each HLDI_COVS as [k, label]}
+                          {' · '}<span class="g {h.grades[k.replace('_pct', '')] ?? ''}">{label} {pct(h[k] as number | null)}</span>
+                        {/each}
+                      </p>
+                    {:else if hldis[l.vin] === null}
+                      <p class="muted">insurance losses (IIHS-HLDI): no results yet for this model-year — HLDI lags two to three years</p>
+                    {/if}
 
                     <!-- NHTSA manufacturer communications: bulletins, campaigns, warranty extensions -->
                     {#if tsbs[l.vin] === 'loading'}
@@ -905,6 +926,11 @@
   .charge { font-size: 10px; }
   select.inline { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 4px; font-family: var(--font-mono); font-size: 11px; }
   .drop { color: var(--green); }
+  .hldi { margin: 6px 0 !important; line-height: 1.6; }
+  .hldi .g { white-space: nowrap; }
+  .hldi .g.better, .hldi .g.substantially-better { color: var(--green); }
+  .hldi .g.worse { color: var(--amber); }
+  .hldi .g.substantially-worse { color: var(--red); }
   .fold { background: none; border: 0; padding: 0; color: var(--text); font-family: var(--font-mono); font-size: 12px; cursor: pointer; text-align: left; }
   .fold:hover b { color: var(--green); }
   .fold .caret { color: var(--muted); margin-right: 4px; }

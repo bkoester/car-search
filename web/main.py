@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from car_search import db as csdb
-from car_search import bulletins, complaints, enrich, fetch, reference, research, vinaudit
+from car_search import bulletins, complaints, enrich, fetch, hldi, reference, research, vinaudit
 
 DB_PATH = os.environ.get("CAR_SEARCH_DB", "/data/car_search.db")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "build"
@@ -272,6 +272,15 @@ def request_research(vin: str, body: RefreshBody, force: bool = Query(False)) ->
         if job is None:
             return Response(status_code=404, content="unknown vin")
         return research.for_listing(conn, vin)
+
+
+@app.get("/api/hldi/{vin}")
+def listing_hldi(vin: str) -> Any:
+    """IIHS-HLDI insurance-loss results for the listing's model (relative to the
+    all-vehicle average), or 404 when HLDI has nothing for it yet."""
+    with _connect() as conn:
+        d = hldi.for_listing(conn, vin)
+    return d if d else Response(status_code=404, content="no HLDI insurance-loss data for this model-year")
 
 
 @app.get("/api/reference/{vin}")
