@@ -181,7 +181,8 @@ export interface Stats {
 	removed_30d: number;
 	price_changes_7d: number;
 	models: ModelStat[];
-	last_refresh: { note?: string | null; [k: string]: unknown } | null;
+	last_refresh: { note?: string | null; started_at?: string; finished_at?: string | null; calls_used?: number | null; [k: string]: unknown } | null;
+	last_full_refresh: { at: string; calls_used: number | null; listings_seen: number | null; new_active: number } | null;
 	api_calls_month: number;
 	api_budget: number;
 }

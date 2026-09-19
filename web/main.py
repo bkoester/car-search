@@ -364,6 +364,16 @@ def stats() -> dict[str, Any]:
               AND vin IN (SELECT vin FROM price_history GROUP BY vin HAVING COUNT(*)>1)
         """).fetchone()[0]
         va_used = vinaudit.calls_used(conn)
+        full_refresh = None
+        last_new = conn.execute(
+            "SELECT MAX(called_at), COUNT(*) FROM api_calls WHERE ok=1 AND endpoint LIKE 'new-%'").fetchone()
+        if last_new and last_new[0]:
+            run = conn.execute("""SELECT started_at, finished_at, listings_seen, calls_used FROM refreshes
+                WHERE started_at <= ? ORDER BY started_at DESC LIMIT 1""", (last_new[0],)).fetchone()
+            new_active = conn.execute("SELECT COUNT(*) FROM listings WHERE active=1 AND condition='new'").fetchone()[0]
+            full_refresh = {"at": (run["finished_at"] if run and run["finished_at"] else last_new[0]),
+                            "calls_used": run["calls_used"] if run else None,
+                            "listings_seen": run["listings_seen"] if run else None, "new_active": new_active}
         starred = conn.execute("SELECT COUNT(*) FROM marks WHERE starred=1").fetchone()[0]
         removed_30d = conn.execute("SELECT COUNT(*) FROM listings WHERE active=0 AND last_seen >= datetime('now', '-30 days')").fetchone()[0]
     return {
@@ -374,6 +384,11 @@ def stats() -> dict[str, Any]:
         "new_7d": new_7d, "price_changes_7d": drops_7d,
         "models": models,
         "last_refresh": dict(last) if last else None,
+        # A "full" refresh is one that also swept new cars. The refreshes table
+        # doesn't record that, but the call ledger does: new-car sweeps are
+        # tagged new-*. last_full = the finish time of the refresh that contains
+        # the most recent successful new-* call.
+        "last_full_refresh": full_refresh,
         "api_calls_month": calls, "api_budget": fetch.MONTHLY_BUDGET,
         "vinaudit_used": va_used,
         "vinaudit_budget": int(os.environ.get("VINAUDIT_BUDGET", "10")),

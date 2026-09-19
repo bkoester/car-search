@@ -163,6 +163,14 @@
   let refreshNew = $state(false); // new-car sweep is opt-in: ~26 extra calls
 
   const fmt = (n: number | null | undefined) => (n == null ? '—' : n.toLocaleString());
+  // "3 days ago" / "5 hours ago" / "just now", and a short local timestamp
+  const ago = (iso: string) => {
+    const h = (Date.now() - new Date(iso).getTime()) / 3600000;
+    if (h < 1) return 'just now';
+    if (h < 24) return `${Math.round(h)} hour${Math.round(h) === 1 ? '' : 's'} ago`;
+    const d = Math.floor(h / 24); return `${d} day${d === 1 ? '' : 's'} ago`;
+  };
+  const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const money = (n: number | null | undefined) => (n == null || !n ? '—' : '$' + n.toLocaleString());
 
   function qs(): string {
@@ -404,6 +412,18 @@
   </div>
 </header>
 <p class="subtitle">new, certified &amp; used hybrid / plug-in sedans · 100 mi of Ann Arbor · marketcheck + NHTSA + EPA</p>
+{#if stats}
+  <p class="refreshed">
+    <span title="the every-2-day timer and the plain refresh button: used + certified only">
+      last refresh <b>{stats.last_refresh?.finished_at ? ago(String(stats.last_refresh.finished_at)) : 'never'}</b>{stats.last_refresh?.finished_at ? ` (${when(String(stats.last_refresh.finished_at))})` : ''}
+    </span>
+    ·
+    <span class:stale={!stats.last_full_refresh || daysOld(stats.last_full_refresh.at) >= 7}
+      title="a full refresh also sweeps new cars (the '+ new cars' checkbox or refresh --new); it never runs on its own">
+      last full refresh incl. new cars <b>{stats.last_full_refresh ? ago(stats.last_full_refresh.at) : 'never'}</b>{stats.last_full_refresh ? ` (${when(stats.last_full_refresh.at)} · ${stats.last_full_refresh.calls_used ?? '?'} calls · ${fmt(stats.last_full_refresh.new_active)} new cars listed now)` : ''}
+    </span>
+  </p>
+{/if}
 
 {#if stats?.last_refresh?.note}
   <div class="sweep-note" class:err={String(stats.last_refresh.note).includes('TRUNCATED')}>
@@ -851,7 +871,10 @@
 <style>
   .page-head { display: flex; justify-content: space-between; align-items: baseline; }
   h1 { font-size: 20px; letter-spacing: 0.5px; }
-  .subtitle { color: var(--muted); margin: 4px 0 18px; font-size: 12px; }
+  .subtitle { color: var(--muted); margin: 4px 0 6px; font-size: 12px; }
+  .refreshed { color: var(--muted); margin: 0 0 16px; font-size: 12px; }
+  .refreshed b { color: var(--text); font-weight: 500; }
+  .refreshed .stale b { color: var(--amber); }
   .head-right { display: flex; gap: 10px; align-items: center; }
   .refresh-note { color: var(--amber); font-size: 12px; }
   .nav-link { color: var(--cyan); font-size: 12px; text-decoration: none; }
