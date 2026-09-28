@@ -11,6 +11,10 @@
   // Filters (server-side)
   let powertrain = $state('');
   let condition = $state('');
+  let seller = $state('');          // '' | dealer | private | online
+  // Owner ads linger long after the car is gone — nobody takes them down.
+  const STALE_DOM = 90;
+  const isPrivate = (l: { seller_type: string | null }) => l.seller_type === 'private';
   let mark = $state('');            // '' | starred | viewed | unviewed
   let model = $state('');
   let yearMin = $state('');
@@ -33,6 +37,7 @@
     const p = new URLSearchParams();
     if (powertrain) p.set('powertrain', powertrain);
     if (condition) p.set('condition', condition);
+    if (seller) p.set('seller', seller);
     if (model) p.set('model', model);
     p.set('days', String(removedDays));
     try { const r = await api.removed(p.toString()); removed = r.listings; removedTotal = r.total; } catch (e) { error = String(e); }
@@ -177,6 +182,7 @@
     const p = new URLSearchParams();
     if (powertrain) p.set('powertrain', powertrain);
     if (condition) p.set('condition', condition);
+    if (seller) p.set('seller', seller);
     if (mark) p.set('mark', mark);
     if (model) p.set('model', model);
     if (yearMin) p.set('year_min', yearMin);
@@ -335,7 +341,7 @@
     const deal = Math.max(0, Math.min(1, -rel / 0.25));   // 25% under median = biggest dot
     const pct = Math.abs(Math.round(rel * 100));
     return { color: step[1], radius: 4 + 5 * deal, deal,
-      note: `${pct}% ${rel < 0 ? 'below' : 'above'} the ${money(Math.round(g.med))} median of ${g.n} ${l.condition ?? ''} ${l.make} ${l.model} (${g.span})` };
+      note: `${pct}% ${rel < 0 ? 'below' : 'above'} the ${money(Math.round(g.med))} median of ${g.n} ${isPrivate(l) ? 'dealer ' : ''}${l.condition ?? ''} ${l.make} ${l.model} (${g.span})` };
   }
 
   async function ensureMap() {
@@ -358,7 +364,9 @@
     // Comparables per make+model+condition over the whole loaded set (the
     // filters already scope `rows`), and the sorted price list for percentiles.
     const byKey = new Map<string, { year: number | null; price: number }[]>();
-    for (const r of rows) if (r.price) { const k = `${r.make}|${r.model}|${r.condition}`; (byKey.get(k) ?? byKey.set(k, []).get(k)!).push({ year: r.year, price: r.price }); }
+    // Private ads are left out of the pool, so an owner's price is measured
+    // against what dealers ask for the same car, not against other owners.
+    for (const r of rows) if (r.price && !isPrivate(r)) { const k = `${r.make}|${r.model}|${r.condition}`; (byKey.get(k) ?? byKey.set(k, []).get(k)!).push({ year: r.year, price: r.price }); }
     const sortedPrices = rows.filter((r) => r.price).map((r) => r.price!).sort((a, b) => a - b);
     // Draw the best deals last so they sit on top of the pile.
     const drawn = sorted.filter((l) => l.latitude != null && l.longitude != null)
@@ -372,7 +380,7 @@
           `<b>${l.year} ${l.make} ${l.model}</b> ${l.trim ?? ''}<br>` +
           `<b>${money(l.price)}</b> · ${e.note}<br>` +
           `${fmt(l.miles)} mi · ${l.powertrain} · ${l.condition ?? ''} · ${l.dom != null ? l.dom + ' days listed' : ''}<br>` +
-          `${l.dealer_name ?? ''}, ${l.dealer_city ?? ''}<br>` +
+          (isPrivate(l) ? `private seller · ${l.source ?? ''} · ${l.dealer_city ?? ''} (zip-level location)` : `${l.dealer_name ?? ''}, ${l.dealer_city ?? ''}`) + `<br>` +
           (l.listing_url ? `<a href="${l.listing_url}" target="_blank" rel="noopener">listing ↗</a>` : '')
         )
         .addTo(markerLayer);
@@ -436,7 +444,7 @@
   <div class="stat-row">
     <StatCard label="active listings" value={fmt(stats.active)} />
     <StatCard label="hybrid / plug-in" value={`${stats.hev} / ${stats.phev}`}
-      sub={`new ${stats.new_cars} · cpo ${stats.certified} · used ${stats.used}`} />
+      sub={`new ${stats.new_cars} · cpo ${stats.certified} · used ${stats.used} · private ${stats.private}`} />
     <StatCard label="new this week" value={fmt(stats.new_7d)} />
     <StatCard label="api budget" value={`${stats.api_calls_month}/${stats.api_budget}`} />
   </div>
@@ -453,6 +461,12 @@
     <option value="new">new</option>
     <option value="certified">certified (CPO)</option>
     <option value="used">used</option>
+  </select>
+  <select bind:value={seller} onchange={() => { load(); if (view === 'removed') loadRemoved(); }}>
+    <option value="">any seller</option>
+    <option value="dealer">dealers</option>
+    <option value="private">private sellers{stats?.private ? ` (${stats.private})` : ''}</option>
+    <option value="online">online retailers</option>
   </select>
   <select bind:value={mark} onchange={load}>
     <option value="">all cars</option>
@@ -519,10 +533,10 @@
             <td title={chargeStr(l)}>{l.epa_electric_range ? l.epa_electric_range + ' mi' : '—'}{#if l.epa_charge240}<span class="muted charge">&nbsp;· {l.epa_charge240} h</span>{/if}</td>
             <td class="stars">{l.nhtsa_overall ? '★'.repeat(Number(l.nhtsa_overall)) : '—'}</td>
             <td>{l.recalls ?? '—'}</td>
-            <td>{l.dom ?? '—'}</td>
+            <td class:stale={isPrivate(l) && (l.dom ?? 0) > STALE_DOM} title={isPrivate(l) && (l.dom ?? 0) > STALE_DOM ? `ad is ${l.dom} days old — may well be sold; confirm before driving out` : ''}>{l.dom ?? '—'}</td>
             <td class="tsb-cell">{#if l.tsb_n}<span class:flag={l.tsb_flagged > 0}>{l.tsb_n}</span>{#if l.tsb_flagged}<span class="flag-n">{l.tsb_flagged}⚑</span>{/if}{:else}—{/if}</td>
             <td>{l.distance_mi != null ? Math.round(l.distance_mi) + ' mi' : '—'}</td>
-            <td class="muted dealer">{l.dealer_name} · {l.dealer_city}</td>
+            <td class="muted dealer">{#if isPrivate(l)}<span class="cond private">private</span> {l.dealer_city} · {l.source}{:else}{l.dealer_name} · {l.dealer_city}{/if}</td>
           </tr>
           {#if expanded === l.vin}
             <tr class="detail">
@@ -534,6 +548,8 @@
                     <p class="muted">
                       VIN {l.vin} · listed on {l.source} · first seen {l.first_seen.slice(0, 10)}
                       {#if l.dom != null}· {l.dom} days on market{/if}
+                      {#if isPrivate(l)}<br>private seller — no dealer, no CPO warranty; location is the seller's zip code, not an address.
+                        {#if (l.dom ?? 0) > STALE_DOM}<span class="stale">Ad is {l.dom} days old and may be stale.</span>{/if}{/if}
                     </p>
                     <p class="muted">
                       {#if l.view_count}viewed {l.view_count}× · last {l.last_viewed?.slice(0, 10)}{/if}
@@ -827,7 +843,7 @@
             <td><span class="pt {r.powertrain}">{r.powertrain}</span></td>
             <td><span class="cond {r.condition}">{r.condition === 'certified' ? 'cpo' : (r.condition ?? '—')}</span></td>
             <td>{r.distance_mi != null ? Math.round(r.distance_mi) + ' mi' : '—'}</td>
-            <td class="muted dealer">{r.dealer_name} · {r.dealer_city}{#if r.note} · <span title={r.note}>📝</span>{/if}{#if r.listing_url} · <a href={r.listing_url} target="_blank" rel="noopener">↗</a>{/if}</td>
+            <td class="muted dealer">{#if isPrivate(r)}<span class="cond private">private</span> {r.dealer_city} · {r.source}{:else}{r.dealer_name} · {r.dealer_city}{/if}{#if r.note} · <span title={r.note}>📝</span>{/if}{#if r.listing_url} · <a href={r.listing_url} target="_blank" rel="noopener">↗</a>{/if}</td>
           </tr>
         {/each}
       </tbody>
@@ -928,6 +944,8 @@
   .pt.PHEV { color: var(--cyan); border: 1px solid var(--cyan); }
   .cond { padding: 1px 6px; border-radius: 3px; font-size: 11px; color: var(--muted); border: 1px solid var(--border); }
   .cond.new { color: var(--amber); border-color: var(--amber); }
+  .cond.private { color: #9085e9; border-color: #9085e9; }
+  .stale { color: var(--amber); }
   .cond.certified { color: var(--green); border-color: var(--green-dim); }
   .count-line { font-size: 11px; margin-bottom: 6px; }
   .tsb-cell .flag { color: var(--amber); }

@@ -8,7 +8,12 @@ at 100 miles anyway), one per (car_type, powertrain):
   2. New: same shape with car_type=new. Never automatic — only when a refresh
      is explicitly asked to include it (CLI --new, or the UI checkbox), because
      it is ~2x the cost of the used sweep and new inventory turns over slowly.
-  3. (dropped) A national online-retailer sweep was tried and doesn't work on
+  3. Private sellers: Marketcheck's separate FSBO feed (API_FSBO) — owner ads
+     scraped from kbb.com, autotrader.com and craigslist.org. That endpoint
+     IGNORES powertrain_type, so it is queried by body type (~280 cars, ~6
+     calls) plus the Niro, and HEV/PHEV are kept locally (~15 cars). Stored
+     as seller_type=private. Runs with every refresh unless told not to.
+  4. (dropped) A national online-retailer sweep was tried and doesn't work on
      the free tier: queries without zip+radius report num_found but return ZERO
      listing rows, and Carvana's inventory is geolocated at their national
      hubs, none within 100 miles of Ann Arbor. Verified 2026-09-02. Online
@@ -22,8 +27,9 @@ Budget: the free tier allows 500 calls/month, 100-mile radius, 50 rows/call,
 and refuses to page past row 500 — any query matching more is split along
 facets (make -> model -> year) by _sweep until each piece fits. Every request
 is written to api_calls, and a refresh aborts up front if the month's spend
-would exceed MONTHLY_BUDGET. Measured 2026-09-08: used ~13 calls, new ~26.
-The every-other-day timer runs used only (~195/month); new is manual.
+would exceed MONTHLY_BUDGET. Measured 2026-09-08: used ~13 calls, new ~26;
+2026-09-28: private ~7. The every-other-day timer runs used + private
+(~300/month); new is manual.
 """
 from __future__ import annotations
 
@@ -39,6 +45,7 @@ import urllib.request
 from . import db
 
 API_BASE = "https://mc-api.marketcheck.com/v2/search/car/active"
+API_FSBO = "https://mc-api.marketcheck.com/v2/search/car/fsbo/active"   # private sellers
 API_HISTORY = "https://mc-api.marketcheck.com/v2/history/car/{vin}"
 HOME_ZIP = os.environ.get("CAR_SEARCH_ZIP", "48109")   # U-M central campus; set your own
 RADIUS_MI = int(os.environ.get("CAR_SEARCH_RADIUS", "100"))
@@ -98,7 +105,8 @@ def _get(conn, params: dict, base: str = API_BASE) -> dict:
         conn.commit()
 
 
-def _paged(conn, base_params: dict, tag: str, report: dict | None = None):
+def _paged(conn, base_params: dict, tag: str, report: dict | None = None,
+           base: str = API_BASE):
     """Yield listings across pages, stopping at num_found or the free-tier
     pagination ceiling (rows past MAX_START return HTTP 422).
 
@@ -109,7 +117,7 @@ def _paged(conn, base_params: dict, tag: str, report: dict | None = None):
     while start < MAX_START:
         p = dict(base_params, rows=ROWS, start=start, _tag=tag)
         try:
-            data = _get(conn, p)
+            data = _get(conn, p, base=base)
         except urllib.error.HTTPError as e:
             if e.code == 422:  # deep-pagination cap — treat as end of results
                 return
@@ -125,7 +133,8 @@ def _paged(conn, base_params: dict, tag: str, report: dict | None = None):
         time.sleep(0.3)  # free tier: 5 req/s — stay far under
 
 
-def _sweep(conn, params: dict, tag: str, report: dict, dims: tuple = SPLIT_DIMS):
+def _sweep(conn, params: dict, tag: str, report: dict, dims: tuple = SPLIT_DIMS,
+           base: str = API_BASE):
     """Yield every listing matching `params`, however many there are.
 
     The free tier stops paging at MAX_START rows, so a query that matches more
@@ -141,7 +150,7 @@ def _sweep(conn, params: dict, tag: str, report: dict, dims: tuple = SPLIT_DIMS)
     dim = dims[0] if dims else None
     p = dict(params, facets=f"{dim}|0|{FACET_LIMIT}") if dim else dict(params)
     page: dict = {}
-    pages = _paged(conn, p, tag, page)
+    pages = _paged(conn, p, tag, page, base)
     first = list(itertools.islice(pages, ROWS))   # page 1 only; no 2nd call yet
     nf = page.get("num_found", 0)
     report.setdefault("num_found", nf)
@@ -163,7 +172,7 @@ def _sweep(conn, params: dict, tag: str, report: dict, dims: tuple = SPLIT_DIMS)
         f"{tag}: {nf} > {MAX_START}, split by {dim} into {len(buckets)}")
     for b in buckets:
         yield from _sweep(conn, dict(params, **{dim: b["item"]}),
-                          f"{tag}/{b['item']}", report, dims[1:])
+                          f"{tag}/{b['item']}", report, dims[1:], base)
 
 
 def _condition(l: dict) -> str | None:
@@ -198,7 +207,7 @@ def _norm(l: dict) -> dict | None:
         "features": json.dumps(feats) if feats else None,
         "dealer_name": d.get("name"), "dealer_city": d.get("city"),
         "dealer_state": d.get("state"),
-        "latitude": d.get("latitude"), "longitude": d.get("longitude"),
+        "latitude": _num(d.get("latitude")), "longitude": _num(d.get("longitude")),
         "distance_mi": l.get("dist"),
         "source": l.get("source"),
         "listing_url": l.get("vdp_url"),
@@ -207,6 +216,14 @@ def _norm(l: dict) -> dict | None:
         "carfax_clean_title": _flag(l.get("carfax_clean_title")),
         "dom": l.get("dom_active") or l.get("dom"),
     }
+
+
+def _num(v):
+    """The FSBO feed sends coordinates as strings; the dealer feed as floats."""
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def _flag(v):
@@ -249,13 +266,15 @@ def _upsert(conn, row: dict, seller_type: str, now: str) -> tuple[bool, bool]:
     return False, dropped
 
 
-def refresh(conn, include_new: bool = False) -> dict:
+def refresh(conn, include_new: bool = False, include_private: bool = True) -> dict:
     """One pass over the feed. The used sweep (which carries certified) always
     runs; the new-car sweep (~26 extra calls) only when include_new is True.
-    There is deliberately no schedule for it — Ben triggers it by hand."""
+    There is deliberately no schedule for it — Ben triggers it by hand.
+    The private-seller sweep (~7 calls) runs unless include_private is False."""
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     calls_before = db.calls_this_month(conn)
     seen_vins, new_n, drop_n = set(), 0, 0
+    private_vins: set = set()
     car_types = [ct for ct in CAR_TYPES if ct != "new" or include_new]
 
     # One sweep per (car_type, powertrain). _sweep splits any that exceed the
@@ -270,13 +289,33 @@ def refresh(conn, include_new: bool = False) -> dict:
             (f"{ct}-niro", {"car_type": ct, "zip": HOME_ZIP, "radius": RADIUS_MI,
                             "powertrain_type": POWERTRAINS, "model": ",".join(EXTRA_MODELS)}),
         ]
+    # Private sellers go LAST so a VIN a dealer also lists stays the dealer's.
+    # No powertrain_type here: the FSBO endpoint ignores it (filtered below).
+    if include_private:
+        sweeps += [
+            ("private-body", {"zip": HOME_ZIP, "radius": RADIUS_MI, "body_type": BODY_TYPES}),
+            ("private-niro", {"zip": HOME_ZIP, "radius": RADIUS_MI,
+                              "model": ",".join(EXTRA_MODELS)}),
+        ]
     errors, warnings, splits, failed_types = [], [], [], set()
     for tag, params in sweeps:
         report: dict = {}
+        private = tag.startswith("private")
         try:
-            for raw in _sweep(conn, params, tag, report):
+            for raw in _sweep(conn, params, tag, report,
+                              base=API_FSBO if private else API_BASE):
                 row = _norm(raw)
                 if not row:
+                    continue
+                if private:
+                    if (row["powertrain"] not in POWERTRAINS.split(",")
+                            or row["vin"] in seen_vins):
+                        continue
+                    row["condition"] = "used"      # an owner's car is never new or CPO
+                    private_vins.add(row["vin"])
+                    is_new, dropped = _upsert(conn, row, "private", now)
+                    new_n += is_new
+                    drop_n += dropped
                     continue
                 seller_type = "online" if (row["source"] or "") in ONLINE_DOMAINS else "dealer"
                 seen_vins.add(row["vin"])
@@ -287,7 +326,7 @@ def refresh(conn, include_new: bool = False) -> dict:
             raise
         except Exception as e:  # one bad sweep must not lose the others
             errors.append(f"{tag}: {type(e).__name__} {e}")
-            failed_types.add(params["car_type"])
+            failed_types.add(params.get("car_type", "private"))
         splits += report.get("splits", [])
         for t in report.get("truncated", []):
             errors.append(f"TRUNCATED {t} but the API ceiling is {MAX_START} and every "
@@ -307,14 +346,20 @@ def refresh(conn, include_new: bool = False) -> dict:
         cmarks = ",".join("?" * len(swept))
         conn.execute(
             f"UPDATE listings SET active=0 WHERE active=1 AND condition IN ({cmarks}) "
-            f"AND vin NOT IN ({qmarks})",
+            f"AND COALESCE(seller_type,'dealer') != 'private' AND vin NOT IN ({qmarks})",
             list(swept) + list(seen_vins))
+    # Private ads are judged only by the private sweep, and only if it ran clean.
+    if private_vins and "private" not in failed_types:
+        conn.execute(
+            f"UPDATE listings SET active=0 WHERE active=1 AND seller_type='private' "
+            f"AND vin NOT IN ({','.join('?' * len(private_vins))})", list(private_vins))
     calls = db.calls_this_month(conn) - calls_before
     note = "; ".join(errors + warnings) or None
     conn.execute("INSERT INTO refreshes VALUES (?,?,?,?,?,?,?)",
                  (now, datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                  len(seen_vins), new_n, drop_n, calls, note))
-    return {"seen": len(seen_vins), "new": new_n, "price_drops": drop_n,
+                  len(seen_vins) + len(private_vins), new_n, drop_n, calls, note))
+    return {"seen": len(seen_vins) + len(private_vins), "private": len(private_vins),
+            "private_swept": include_private, "new": new_n, "price_drops": drop_n,
             "calls": calls, "errors": errors, "warnings": warnings,
             "splits": splits, "new_swept": include_new}
 

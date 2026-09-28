@@ -94,6 +94,7 @@ export interface Removed {
 	vin: string; year: number | null; make: string | null; model: string | null; trim: string | null;
 	powertrain: 'HEV' | 'PHEV' | null; condition: string | null; price: number | null; miles: number | null;
 	dealer_name: string | null; dealer_city: string | null; distance_mi: number | null; listing_url: string | null;
+	seller_type: string | null; source: string | null;
 	first_seen: string; last_seen: string; dom: number | null; days_tracked: number;
 	first_price: number | null; price_points: number; starred: number; note: string | null; view_count: number;
 }
@@ -176,6 +177,7 @@ export interface Stats {
 	new_cars: number;
 	certified: number;
 	used: number;
+	private: number;        // active private-seller (FSBO) ads
 	new_7d: number;
 	starred: number;
 	removed_30d: number;

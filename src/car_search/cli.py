@@ -2,6 +2,8 @@
 
 `refresh --new` also sweeps new cars (~26 extra Marketcheck calls); without
 the flag only used/certified are refreshed. The host timer never passes it.
+Private-seller ads (~7 calls) ride along with every refresh; `--no-private`
+skips them.
 `refresh` also re-reads the NHTSA bulletin files when they are older than
 CAR_SEARCH_TSB_DAYS (free, keyless); `bulletins` forces that alone. NHTSA
 complaint digests are NOT part of refresh — they are made on demand from the
@@ -19,13 +21,15 @@ from . import bulletins, complaints, db, enrich, fetch, hldi, research
 def main():
     args = sys.argv[1:]
     include_new = "--new" in args
+    include_private = "--no-private" not in args
     args = [a for a in args if not a.startswith("--")]
     cmd = args[0] if args else "refresh"
     db.init()
     with db.connect() as conn:
         if cmd == "refresh":
             try:
-                stats = fetch.refresh(conn, include_new=include_new)
+                stats = fetch.refresh(conn, include_new=include_new,
+                                      include_private=include_private)
             except fetch.BudgetExceeded as e:
                 print(f"SKIPPED: {e}")
                 return
@@ -34,7 +38,8 @@ def main():
             print(f"refresh done: {stats['seen']} active, {stats['new']} new, "
                   f"{stats['price_drops']} price drops, {stats['calls']} calls "
                   f"({spent} used this month), {enriched} model-years enriched, "
-                  f"new-car sweep {'ran' if stats['new_swept'] else 'skipped'}")
+                  f"new-car sweep {'ran' if stats['new_swept'] else 'skipped'}, "
+                  f"private sellers {stats['private'] if stats['private_swept'] else 'skipped'}")
             for sp in stats.get("splits", []):
                 print(f"SPLIT: {sp}")
             for w in stats.get("warnings", []):

@@ -78,6 +78,7 @@ LISTING_SORTS = {
 def listings(
     powertrain: Optional[str] = None,          # HEV | PHEV
     condition: Optional[str] = None,           # new | certified | used
+    seller: Optional[str] = None,              # dealer | private | online
     model: Optional[str] = None,               # "Toyota Prius" make+model
     year_min: int = Query(0), year_max: int = Query(9999),
     price_min: int = Query(0), price_max: int = Query(10**7),
@@ -102,6 +103,8 @@ def listings(
         where.append("l.powertrain=?"); args.append(powertrain)
     if condition in ("new", "certified", "used"):
         where.append("l.condition=?"); args.append(condition)
+    if seller in ("dealer", "private", "online"):
+        where.append("COALESCE(l.seller_type,'dealer')=?"); args.append(seller)
     if model:
         where.append("(l.make || ' ' || l.model)=?"); args.append(model)
     where.append("COALESCE(l.year,0) BETWEEN ? AND ?"); args += [year_min, year_max]
@@ -297,6 +300,7 @@ def listing_reference(vin: str) -> Any:
 def removed(
     days: int = Query(30),
     powertrain: Optional[str] = None, condition: Optional[str] = None, model: Optional[str] = None,
+    seller: Optional[str] = None,
 ) -> dict[str, Any]:
     """Cars that dropped out of the feed in the last `days`: final asking price,
     how long they were listed, and how the price moved — the nearest thing to
@@ -307,11 +311,13 @@ def removed(
         where.append("l.powertrain=?"); args.append(powertrain)
     if condition in ("new", "certified", "used"):
         where.append("l.condition=?"); args.append(condition)
+    if seller in ("dealer", "private", "online"):
+        where.append("COALESCE(l.seller_type,'dealer')=?"); args.append(seller)
     if model:
         where.append("(l.make || ' ' || l.model)=?"); args.append(model)
     sql = f"""
         SELECT l.vin, l.year, l.make, l.model, l.trim, l.powertrain, l.condition, l.price, l.miles,
-               l.dealer_name, l.dealer_city, l.distance_mi, l.listing_url, l.first_seen, l.last_seen, l.dom,
+               l.dealer_name, l.dealer_city, l.seller_type, l.source, l.distance_mi, l.listing_url, l.first_seen, l.last_seen, l.dom,
                CAST(julianday(l.last_seen) - julianday(l.first_seen) AS INTEGER) AS days_tracked,
                (SELECT price FROM price_history p WHERE p.vin=l.vin ORDER BY seen_at LIMIT 1) AS first_price,
                (SELECT COUNT(*) FROM price_history p WHERE p.vin=l.vin) AS price_points,
@@ -344,7 +350,7 @@ def stats() -> dict[str, Any]:
         totals = conn.execute("""
             SELECT COUNT(*) n, SUM(powertrain='PHEV') phev, SUM(powertrain='HEV') hev,
                    SUM(condition='new') new_cars, SUM(condition='certified') certified,
-                   SUM(condition='used') used
+                   SUM(condition='used') used, SUM(seller_type='private') private
             FROM listings WHERE active=1""").fetchone()
         models = [dict(r) for r in conn.execute("""
             SELECT make || ' ' || model AS model, powertrain, COUNT(*) n,
@@ -380,7 +386,7 @@ def stats() -> dict[str, Any]:
         "starred": starred, "removed_30d": removed_30d,
         "active": totals["n"], "hev": totals["hev"], "phev": totals["phev"],
         "new_cars": totals["new_cars"] or 0, "certified": totals["certified"] or 0,
-        "used": totals["used"] or 0,
+        "used": totals["used"] or 0, "private": totals["private"] or 0,
         "new_7d": new_7d, "price_changes_7d": drops_7d,
         "models": models,
         "last_refresh": dict(last) if last else None,
@@ -456,7 +462,7 @@ def _run_refresh(include_new: bool = False):
 
 @app.post("/api/refresh")
 def start_refresh(body: RefreshBody) -> Any:
-    # Deliberate friction: a refresh spends ~13-16 of the month's Marketcheck
+    # Deliberate friction: a refresh spends ~20 of the month's Marketcheck
     # calls, so it asks Ben to TYPE the password even though Access already let
     # him through. Fails CLOSED — if no password is configured the endpoint
     # refuses rather than becoming a one-click spend, so clearing APP_PASSWORD

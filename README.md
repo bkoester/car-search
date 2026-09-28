@@ -11,6 +11,7 @@ terminal-data design.
 | what | source | cost |
 |---|---|---|
 | Listings (price, miles, trim, dealer, photos, VIN) | Marketcheck `/v2/search/car/active` | free tier: 500 calls/mo, 100 mi radius |
+| Private-seller ads (kbb.com, autotrader.com, craigslist.org) | Marketcheck `/v2/search/car/fsbo/active` | same key and budget, ~7 calls per refresh |
 | Safety stars + complaints | NHTSA SafetyRatings API | free, keyless |
 | Recall counts | NHTSA recallsByVehicle | free, keyless |
 | MPG, hybrid type, EV range | fueleconomy.gov (EPA) | free, keyless |
@@ -217,13 +218,31 @@ on the first page, so a split costs exactly one extra call. Delisting
 (`active=0`) is judged only for the conditions actually swept in that pass.
 The host timer runs the plain `refresh`, so it never touches new cars.
 
+## Private sellers
+
+Every refresh also sweeps Marketcheck's for-sale-by-owner feed (`refresh
+--no-private` skips it). That endpoint ignores `powertrain_type`, so it is
+queried by body type (~280 cars locally) plus the Niro and the HEV/PHEV cars
+(~15) are kept locally. They are stored as `seller_type=private`,
+`condition=used`, filterable with the seller dropdown or
+`/api/listings?seller=private`. Things to know:
+
+- The location is the seller's **zip code**, not an address.
+- Owner ads are rarely taken down: many are months old. Ads older than 90 days
+  are flagged in the `dom` column.
+- On the map a private car is coloured against the **dealer** median for the
+  same model and year, so the private-sale discount shows.
+- A VIN that a dealer also lists stays the dealer's. Private ads are delisted
+  only by a private sweep that ran cleanly, never by the dealer sweeps.
+- Facebook Marketplace is not included: it has no API and is not in this feed.
+
 ## Budget
 
-Every Marketcheck call is recorded in the `api_calls` table; a used-only
-refresh is ~13 calls, one that includes new is ~40, and a refresh refuses to
-start past `CAR_SEARCH_BUDGET` (default 450/mo of the 500-call cap). The
-every-2-day timer alone is ~195/mo, leaving ~6 manual new-car sweeps of
-headroom. The UI shows the month's spend.
+Every Marketcheck call is recorded in the `api_calls` table; a scheduled
+refresh (used + private) is ~20 calls, one that includes new is ~46, and a
+refresh refuses to start past `CAR_SEARCH_BUDGET` (default 450/mo of the
+500-call cap). The every-2-day timer alone is ~300/mo, leaving ~5 manual
+new-car sweeps of headroom. The UI shows the month's spend.
 
 ## Run locally
 
