@@ -819,13 +819,13 @@
     <select class="inline" bind:value={removedDays}>
       <option value={7}>7</option><option value={14}>14</option><option value={30}>30</option><option value={60}>60</option><option value={90}>90</option>
     </select> days{removedTotal !== removed.length ? ` (${removedTotal} across all models)` : ''}
-    · final asking price and days listed — Marketcheck does not say whether a car sold, was pulled, or was relisted
+    · final asking price and the seller's days on market at our last sighting — Marketcheck does not say whether a car sold, was pulled, or was relisted
   </p>
   <div class="table-wrap">
     <table>
       <thead>
         <tr>
-          <th>★</th><th>gone</th><th>listed</th><th>yr</th><th>model</th><th>trim</th><th>final price</th><th>first price</th><th>miles</th><th>pt</th><th>cond</th><th>dist</th><th>dealer</th>
+          <th>★</th><th>gone</th><th title="the seller's days-on-market figure at our last sighting">dom</th><th title="days between first and last sighting by this app">tracked</th><th>yr</th><th>model</th><th>trim</th><th>final price</th><th>first price</th><th>miles</th><th>pt</th><th>cond</th><th>dist</th><th>dealer</th>
         </tr>
       </thead>
       <tbody>
@@ -833,7 +833,8 @@
           <tr class:starred={!!r.starred}>
             <td class="star">{r.starred ? '★' : ''}</td>
             <td>{r.last_seen.slice(0, 10)}</td>
-            <td title="days between first and last sighting by this app{r.dom != null ? `; dealer's own days-on-market was ${r.dom}` : ''}">{r.days_tracked} d{#if r.dom != null && r.dom > r.days_tracked}<span class="muted"> ({r.dom})</span>{/if}</td>
+            <td title="days on market reported by the feed when we last saw it">{r.dom ?? '—'}</td>
+            <td class="muted" title="days between first and last sighting by this app">{r.days_tracked} d</td>
             <td>{r.year}</td>
             <td class="model">{r.make} {r.model}</td>
             <td class="muted">{r.trim ?? '—'}</td>
