@@ -167,6 +167,24 @@ CREATE TABLE IF NOT EXISTS hldi_losses (     -- IIHS-HLDI insurance losses, % vs
     PRIMARY KEY (year_from, class_id, size_id, vehicle)
 );
 
+CREATE TABLE IF NOT EXISTS shortlist_jobs (  -- rank the starred cars (see shortlist.py)
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vins TEXT NOT NULL,            -- JSON list of VINs in the shortlist at request time
+    prefs TEXT NOT NULL,           -- Ben's preference text used for this run
+    status TEXT NOT NULL,          -- preparing | queued | running | done | failed
+    requested_at TEXT NOT NULL, started_at TEXT, finished_at TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS shortlist_rankings (  -- Claude Code's ranked verdict per run
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
+    vins TEXT NOT NULL, prefs TEXT NOT NULL,
+    markdown TEXT NOT NULL,
+    model TEXT, cost_usd REAL, num_turns INTEGER, duration_ms INTEGER,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS meta (          -- small key/value store (bulletins_fetched_at, ...)
     key TEXT PRIMARY KEY, value TEXT
 );

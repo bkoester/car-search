@@ -76,6 +76,15 @@ export interface Bulletin {
 	warranty: number;
 }
 
+/** Shortlist ranking of the starred cars — see shortlist.py. */
+export interface Shortlist {
+	prefs: string;
+	vins: string[];
+	readiness: { vin: string; digest: boolean; dossier: boolean; research: string | null }[];
+	job: { id: number; status: 'preparing' | 'queued' | 'running' | 'done' | 'failed'; vins: string[]; requested_at: string; started_at: string | null; finished_at: string | null; error: string | null } | null;
+	ranking: { id: number; job_id: number; vins: string[]; prefs: string; markdown: string; model: string | null; cost_usd: number | null; num_turns: number | null; duration_ms: number | null; created_at: string } | null;
+}
+
 /** NHTSA complaint digest for a model-year — see complaints.py. */
 export interface ComplaintDigest {
 	year: number; make: string; model_key: string;
@@ -215,6 +224,16 @@ export const api = {
 		return r.json() as Promise<Mark>;
 	},
 	markViewed: (vin: string) => fetch(`${BASE}/marks/${vin}/viewed`, { method: 'POST' }).then((r) => r.json() as Promise<Mark>),
+	shortlist: () => get<Shortlist>('/shortlist'),
+	rankShortlist: async (password: string, prefs: string) => {
+		const r = await fetch(`${BASE}/shortlist/rank`, {
+			method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password, prefs })
+		});
+		if (r.status === 403) throw new Error('wrong-password');
+		if (r.status === 503) throw new Error('not-configured');
+		if (!r.ok) throw new Error(await r.text());
+		return r.json() as Promise<Shortlist>;
+	},
 	research: (vin: string) => get<Research>(`/research/${vin}`),
 	requestResearch: async (vin: string, password: string, force = false) => {
 		const r = await fetch(`${BASE}/research/${vin}${force ? '?force=true' : ''}`, {

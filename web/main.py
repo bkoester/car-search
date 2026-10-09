@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from car_search import db as csdb
-from car_search import bulletins, complaints, enrich, fetch, hldi, reference, research, vinaudit
+from car_search import bulletins, complaints, enrich, fetch, hldi, reference, research, shortlist, vinaudit
 
 DB_PATH = os.environ.get("CAR_SEARCH_DB", "/data/car_search.db")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "build"
@@ -275,6 +275,53 @@ def request_research(vin: str, body: RefreshBody, force: bool = Query(False)) ->
         if job is None:
             return Response(status_code=404, content="unknown vin")
         return research.for_listing(conn, vin)
+
+
+# --- Shortlist: rank the starred cars -----------------------------------------
+class ShortlistBody(BaseModel):
+    password: str = ""
+    prefs: Optional[str] = None   # replaces the stored preference text when given
+
+
+@app.get("/api/shortlist")
+def get_shortlist() -> dict[str, Any]:
+    """Preference text, the starred cars with what data each has, the latest
+    job and the latest ranking."""
+    with _connect() as conn:
+        return shortlist.state(conn)
+
+
+def _prepare_shortlist(job_id: int):
+    try:
+        with csdb.connect(DB_PATH) as conn:
+            shortlist.prepare(conn, job_id)
+    except Exception as e:  # noqa: BLE001 — the job row carries the error
+        with csdb.connect(DB_PATH) as conn:
+            shortlist.fail(conn, job_id, f"{type(e).__name__}: {e}")
+
+
+@app.post("/api/shortlist/rank")
+def rank_shortlist(body: ShortlistBody) -> Any:
+    """Queue a ranking of the starred cars. Spends Bedrock cents per undigested
+    model-year and a Claude Code run per model-year without a dossier plus one
+    for the ranking, so it takes the typed password and fails closed."""
+    if not REFRESH_PASSWORD:
+        return Response(status_code=503, content="no password configured — shortlist disabled")
+    if not secrets.compare_digest(body.password, REFRESH_PASSWORD):
+        return Response(status_code=403, content="password required to rank")
+    with _connect() as conn:
+        if body.prefs is not None:
+            shortlist.set_prefs(conn, body.prefs)
+        vins = shortlist.starred_vins(conn)
+        if not vins:
+            return Response(status_code=400, content="no starred cars")
+        live = conn.execute("SELECT id FROM shortlist_jobs WHERE status IN ('preparing','queued','running')").fetchone()
+        if live:
+            return shortlist.state(conn)
+        job = shortlist.create(conn, vins, shortlist.get_prefs(conn))
+    threading.Thread(target=_prepare_shortlist, args=(job["id"],), daemon=True).start()
+    with _connect() as conn:
+        return shortlist.state(conn)
 
 
 @app.get("/api/hldi/{vin}")

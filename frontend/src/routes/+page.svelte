@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type Bulletin, type ComplaintDigest, type Hldi, type HistoryStint, type Listing, type Reference, type Removed, type Research, type Stats, type TitleReport } from '$lib/api';
+  import { api, type Bulletin, type ComplaintDigest, type Hldi, type HistoryStint, type Listing, type Reference, type Removed, type Research, type Shortlist, type Stats, type TitleReport } from '$lib/api';
   import StatCard from '$lib/components/StatCard.svelte';
 
   let stats = $state<Stats | null>(null);
@@ -27,7 +27,7 @@
   let sortKey = $state<keyof Listing | 'stars'>('price');
   let sortDir = $state(1);
 
-  let view = $state<'table' | 'map' | 'removed'>('table');
+  let view = $state<'table' | 'map' | 'removed' | 'shortlist'>('table');
   // Recently removed: cars that left the feed (sold, pulled, relisted — Marketcheck
   // never says which). Same filters as the list; its own days window.
   let removedDays = $state(30);
@@ -43,6 +43,34 @@
     try { const r = await api.removed(p.toString()); removed = r.listings; removedTotal = r.total; } catch (e) { error = String(e); }
   }
   $effect(() => { if (view === 'removed') { removedDays; loadRemoved(); } });
+
+  // --- Shortlist: rank the starred cars (Claude Code on the host) ----------
+  let shortlist = $state<Shortlist | null>(null);
+  let shortlistPrefs = $state('');
+  let shortlistPw = $state('');
+  let askShortlistPw = $state(false);
+  let shortlistErr = $state('');
+  let shortlistTimer: ReturnType<typeof setTimeout> | null = null;
+  async function loadShortlist() {
+    try {
+      const s = await api.shortlist();
+      shortlist = s;
+      if (!shortlistPrefs) shortlistPrefs = s.prefs;
+      const st = s.job?.status;
+      if (shortlistTimer) clearTimeout(shortlistTimer);
+      if (st === 'preparing' || st === 'queued' || st === 'running') shortlistTimer = setTimeout(loadShortlist, 20000);
+    } catch (e) { shortlistErr = String(e); }
+  }
+  async function rankShortlist() {
+    const pw = shortlistPw; shortlistPw = ''; askShortlistPw = false; shortlistErr = '';
+    try { shortlist = await api.rankShortlist(pw, shortlistPrefs); loadShortlist(); }
+    catch (e) {
+      const m = (e as Error).message;
+      shortlistErr = m === 'wrong-password' ? 'wrong password — not queued' : m === 'not-configured' ? 'no password configured on the server' : m.slice(0, 160);
+    }
+  }
+  $effect(() => { if (view === 'shortlist') loadShortlist(); });
+  const carLabel = (vin: string) => { const l = rows.find((r) => r.vin === vin); return l ? `${l.year} ${l.make} ${l.model} ${l.trim ?? ''}` : vin; };
   const chargeStr = (l: { epa_charge240: number | null; epa_charge120: number | null }) =>
     l.epa_charge240 ? `${l.epa_charge240} h @ 240 V${l.epa_charge120 ? ` · ${l.epa_charge120} h @ 120 V` : ''}` : '';
   let expanded = $state<string | null>(null);
@@ -488,6 +516,7 @@
     <button class:active={view === 'table'} onclick={() => (view = 'table')}>list</button>
     <button class:active={view === 'map'} onclick={() => (view = 'map')}>map</button>
     <button class:active={view === 'removed'} onclick={() => (view = 'removed')} title="cars that left the feed recently">gone{stats?.removed_30d ? ` (${stats.removed_30d})` : ''}</button>
+    <button class:active={view === 'shortlist'} onclick={() => (view = 'shortlist')} title="rank the starred cars against your preferences">shortlist{stats?.starred ? ` (${stats.starred})` : ''}</button>
   </div>
 </div>
 
@@ -852,6 +881,61 @@
   </div>
 {/if}
 
+{#if view === 'shortlist'}
+  <div class="shortlist">
+    {#if shortlistErr}<p class="error">{shortlistErr}</p>{/if}
+    {#if !shortlist}
+      <p class="muted">loading…</p>
+    {:else}
+      {@const job = shortlist.job}
+      {@const busy = job && (job.status === 'preparing' || job.status === 'queued' || job.status === 'running')}
+      <p class="muted count-line">
+        {shortlist.vins.length} starred cars, listed and gone. A ranking pulls a complaint digest and a research dossier for every model-year that lacks one, then Claude Code ranks the cars against the preferences below.
+      </p>
+      <div class="sl-grid">
+        <div>
+          <p class="bul-head"><b>my preferences</b> <span class="muted">· saved with the next ranking</span></p>
+          <textarea class="sl-prefs" rows="9" bind:value={shortlistPrefs}></textarea>
+          {#if busy}
+            <p class="muted">
+              {#if job?.status === 'preparing'}preparing: digesting complaints and queueing research…{/if}
+              {#if job?.status === 'queued'}queued: waiting for the research dossiers below, then the host worker (checks every 2 min)…{/if}
+              {#if job?.status === 'running'}ranking in progress (a few minutes)…{/if}
+              · started {job?.requested_at.slice(11, 16)} UTC
+            </p>
+          {:else if askShortlistPw}
+            <form class="pw-form" onsubmit={(e) => { e.preventDefault(); rankShortlist(); }}>
+              <!-- svelte-ignore a11y_autofocus -->
+              <input type="password" placeholder="password to confirm" bind:value={shortlistPw} autofocus />
+              <button class="btn" type="submit">rank</button>
+              <button class="btn" type="button" onclick={() => { askShortlistPw = false; shortlistPw = ''; }}>cancel</button>
+            </form>
+          {:else}
+            <button class="btn" onclick={() => (askShortlistPw = true)} disabled={!shortlist.vins.length}>▸ {shortlist.ranking ? 're-rank' : 'rank'} the {shortlist.vins.length} starred cars</button>
+          {/if}
+          {#if job?.status === 'failed'}<p class="error">last run failed: {job.error}</p>{/if}
+        </div>
+        <div>
+          <p class="bul-head"><b>cars and their data</b></p>
+          <ul class="sl-ready">
+            {#each shortlist.readiness as r (r.vin)}
+              <li>
+                <span class="sl-car">{carLabel(r.vin)}</span>
+                <span class="muted"> · digest {r.digest ? '✓' : '—'} · dossier {r.dossier ? '✓' : r.research === 'queued' || r.research === 'running' ? r.research + '…' : r.research === 'failed' ? 'failed' : '—'}</span>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      </div>
+      {#if shortlist.ranking}
+        <p class="bul-head"><b>ranking</b> <span class="muted">· {shortlist.ranking.created_at.slice(0, 16).replace('T', ' ')} UTC · {shortlist.ranking.vins.length} cars{shortlist.ranking.duration_ms ? ` · ${mins(shortlist.ranking.duration_ms)}` : ''}{shortlist.ranking.vins.length !== shortlist.vins.length ? ' · the starred set has changed since' : ''}</span></p>
+        <div class="md sl-md">{@html md(shortlist.ranking.markdown)}</div>
+        <details class="muted sl-prefs-used"><summary>preferences used for this ranking</summary><pre>{shortlist.ranking.prefs}</pre></details>
+      {/if}
+    {/if}
+  </div>
+{/if}
+
 <div class="map-wrap" style:display={view === 'map' ? 'block' : 'none'}>
   <div class="map-el" bind:this={mapEl}></div>
   <div class="map-legend">
@@ -896,6 +980,16 @@
   .refresh-note { color: var(--amber); font-size: 12px; }
   .nav-link { color: var(--cyan); font-size: 12px; text-decoration: none; }
   .nav-link:hover { text-decoration: underline; }
+  .shortlist { margin: 8px 0; }
+  .sl-grid { display: grid; grid-template-columns: minmax(280px, 640px) minmax(260px, 1fr); gap: 24px; margin-bottom: 12px; }
+  @media (max-width: 760px) { .sl-grid { grid-template-columns: 1fr; } }
+  .sl-prefs { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 8px; font-family: var(--font-mono); font-size: 12px; margin: 4px 0 8px; resize: vertical; }
+  .sl-prefs:focus { outline: none; border-color: var(--green-dim); }
+  .sl-ready { list-style: none; margin: 4px 0; padding: 0; font-size: 12px; }
+  .sl-ready li { margin: 3px 0; }
+  .sl-car { color: var(--text); }
+  .sl-md { max-width: 820px; }
+  .sl-prefs-used pre { white-space: pre-wrap; font-size: 11px; }
   .pw-form { display: flex; gap: 6px; align-items: center; }
   .pw-form .chk { display: flex; gap: 4px; align-items: center; font-size: 11px; color: var(--muted); white-space: nowrap; cursor: pointer; }
   .pw-form input {

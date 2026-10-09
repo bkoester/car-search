@@ -170,6 +170,32 @@ panel polls itself while a job is queued or running; a dossier younger than
 prompt includes only model-year facts — trims on the lot, the complaint digest,
 flagged bulletins, curated maintenance items — never a VIN or dealer.
 
+## Shortlist ranking (Claude Code on the host)
+
+The **shortlist** view ranks every starred car — listed and gone — against a
+preference text you can edit on the page (seeded with: low mileage, low price,
+reliability, heated seats, not too far from Ann Arbor). "Rank" is
+password-gated like a refresh. It runs in three stages, visible on the page:
+
+1. *preparing* — the web app digests NHTSA complaints for any model-year that
+   lacks a digest (Bedrock, ~2 ¢ each) and queues a research dossier for any
+   model-year without one (host worker, several minutes each).
+2. *queued* — the host worker (`car-search-research.sh`, every 2 minutes)
+   takes the job once every model-year's dossier exists or its research has
+   failed.
+3. *running → done* — one Claude Code run, no tools, reads a packet per car
+   (listing, price history, dealer features, Carfax flags, your note, NHTSA
+   stars/recalls/complaint digest, flagged bulletins, EPA, HLDI, the dossier)
+   and writes: a ranking with a verdict, per-criterion scores and a "watch
+   out" per car; how the preferences were weighed; cars to drop; questions to
+   ask dealers. Stored in `shortlist_rankings`; the latest is shown.
+
+Heated seats come from the dealer's feature list when Marketcheck supplies one
+(the free tier mostly doesn't), otherwise the ranking infers from the trim and
+says so. Nothing beyond the cars' own data and the preference text is sent.
+`car-search shortlist-next | shortlist-save <id> | shortlist-fail <id>` are
+the worker commands.
+
 ## Title history (NMVTIS via VinAudit) — optional
 
 `/api/title-check/{vin}` pulls federal NMVTIS title data through VinAudit:

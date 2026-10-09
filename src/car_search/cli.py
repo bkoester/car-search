@@ -15,7 +15,7 @@ import sys
 
 import json
 
-from . import bulletins, complaints, db, enrich, fetch, hldi, research
+from . import bulletins, complaints, db, enrich, fetch, hldi, research, shortlist
 
 
 def main():
@@ -69,6 +69,15 @@ def main():
             print(json.dumps(research.save_result(conn, int(args[1]), json.load(sys.stdin))))
         elif cmd == "research-fail":
             print(json.dumps(research.fail(conn, int(args[1]), " ".join(args[2:]) or "unknown error")))
+        elif cmd == "shortlist-next":
+            # Host worker: the oldest queued shortlist ranking whose dossiers are in.
+            job = shortlist.claim_next(conn)
+            if job:
+                print(json.dumps(job))
+        elif cmd == "shortlist-save":
+            print(json.dumps(shortlist.save_result(conn, int(args[1]), json.load(sys.stdin))))
+        elif cmd == "shortlist-fail":
+            print(json.dumps(shortlist.fail(conn, int(args[1]), " ".join(args[2:]) or "unknown error")))
         elif cmd == "complaints":
             c = complaints.refresh(conn, force="--force" in sys.argv)
             print(f"complaints: {c['groups']} model-years digested ({c['complaints']} complaints, "
