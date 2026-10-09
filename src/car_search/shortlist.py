@@ -1,9 +1,11 @@
 """Rank Ben's starred cars against his stated preferences, with Claude Code.
 
-A shortlist job runs in three stages:
+The shortlist is its own selection — marks.compare, toggled per car from the
+list and gone tables — not the starred set: a star means "interested", the
+shortlist means "rank this one now". A job runs in three stages:
 
   1. preparing — the web app (POST /api/shortlist/rank, password-gated) fills
-     the gaps for every starred VIN: a complaint digest per model-year (Bedrock,
+     the gaps for every selected VIN: a complaint digest per model-year (Bedrock,
      ~2 ¢ each) and a research job for any model-year without a dossier
      (queued for the host worker, several minutes each). Runs in a background
      thread of the web app because the digests take ~15 s apiece.
@@ -53,9 +55,24 @@ def set_prefs(conn, text: str) -> str:
     return text
 
 
-def starred_vins(conn) -> list[str]:
+def selected_vins(conn) -> list[str]:
     return [r["vin"] for r in conn.execute(
-        "SELECT m.vin FROM marks m JOIN listings l ON l.vin=m.vin WHERE m.starred=1 ORDER BY l.active DESC, l.price")]
+        "SELECT m.vin FROM marks m JOIN listings l ON l.vin=m.vin WHERE m.compare=1 ORDER BY l.active DESC, l.price")]
+
+
+def select(conn, add_starred: bool = False, clear: bool = False, vins: list[str] | None = None, on: bool = True) -> list[str]:
+    """Change the selection: clear it, add every starred car, or set `vins`
+    on/off. Returns the selection afterwards."""
+    now = _now()
+    if clear:
+        conn.execute("UPDATE marks SET compare=0, updated_at=? WHERE compare=1", (now,))
+    if add_starred:
+        conn.execute("UPDATE marks SET compare=1, updated_at=? WHERE starred=1 AND compare=0", (now,))
+    for vin in vins or []:
+        conn.execute("INSERT OR IGNORE INTO marks (vin, updated_at) VALUES (?, ?)", (vin, now))
+        conn.execute("UPDATE marks SET compare=?, updated_at=? WHERE vin=?", (int(on), now, vin))
+    conn.commit()
+    return selected_vins(conn)
 
 
 # --- readiness ---------------------------------------------------------------
@@ -185,12 +202,14 @@ def fail(conn, job_id: int, error: str) -> dict:
 
 
 def state(conn) -> dict:
-    """Everything the Shortlist view shows: prefs, the starred cars and their
+    """Everything the Shortlist view shows: prefs, the selected cars and their
     readiness, the latest job, the latest ranking."""
-    vins = starred_vins(conn)
+    vins = selected_vins(conn)
     job = conn.execute("SELECT * FROM shortlist_jobs ORDER BY id DESC LIMIT 1").fetchone()
     rk = conn.execute("SELECT * FROM shortlist_rankings ORDER BY id DESC LIMIT 1").fetchone()
-    out = {"prefs": get_prefs(conn), "vins": vins, "readiness": readiness(conn, vins),
+    cars = {r["vin"]: dict(r) for r in conn.execute(f"""SELECT vin, year, make, model, trim, price, miles, active, distance_mi
+        FROM listings WHERE vin IN ({','.join('?' * len(vins)) or "''"})""", vins)}
+    out = {"prefs": get_prefs(conn), "vins": vins, "cars": [cars[v] for v in vins if v in cars], "readiness": readiness(conn, vins),
            "job": dict(job) if job else None, "ranking": dict(rk) if rk else None}
     for k in ("job", "ranking"):
         if out[k]:

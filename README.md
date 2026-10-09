@@ -172,8 +172,10 @@ flagged bulletins, curated maintenance items — never a VIN or dealer.
 
 ## Shortlist ranking (Claude Code on the host)
 
-The **shortlist** view ranks every starred car — listed and gone — against a
-preference text you can edit on the page (seeded with: low mileage, low price,
+The **shortlist** view ranks a selection of cars — ticked with the ☐ box in
+the list and gone tables (`marks.compare`, separate from stars; "add all
+starred" and "clear" on the view) — against a preference text you can edit on
+the page (seeded with: low mileage, low price,
 reliability, heated seats, not too far from Ann Arbor). "Rank" is
 password-gated like a refresh. It runs in three stages, visible on the page:
 

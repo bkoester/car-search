@@ -43,13 +43,14 @@ export interface Listing {
 	tsb_n: number;          // NHTSA manufacturer communications for this make/model/year
 	tsb_flagged: number;    // ...of which touch the coolant loop, HV battery, or a warranty extension
 	starred: number;        // Ben's star (marks table)
+	compare: number;        // in the shortlist to be ranked
 	note: string | null;
 	view_count: number;
 	last_viewed: string | null;
 }
 
 export interface Mark {
-	vin: string; starred: number; note: string | null; view_count: number;
+	vin: string; starred: number; compare: number; note: string | null; view_count: number;
 	first_viewed: string | null; last_viewed: string | null; updated_at: string;
 }
 
@@ -80,6 +81,7 @@ export interface Bulletin {
 export interface Shortlist {
 	prefs: string;
 	vins: string[];
+	cars: { vin: string; year: number | null; make: string | null; model: string | null; trim: string | null; price: number | null; miles: number | null; active: number; distance_mi: number | null }[];
 	readiness: { vin: string; digest: boolean; dossier: boolean; research: string | null }[];
 	job: { id: number; status: 'preparing' | 'queued' | 'running' | 'done' | 'failed'; vins: string[]; requested_at: string; started_at: string | null; finished_at: string | null; error: string | null } | null;
 	ranking: { id: number; job_id: number; vins: string[]; prefs: string; markdown: string; model: string | null; cost_usd: number | null; num_turns: number | null; duration_ms: number | null; created_at: string } | null;
@@ -105,7 +107,7 @@ export interface Removed {
 	dealer_name: string | null; dealer_city: string | null; distance_mi: number | null; listing_url: string | null;
 	seller_type: string | null; source: string | null;
 	first_seen: string; last_seen: string; dom: number | null; days_tracked: number;
-	first_price: number | null; price_points: number; starred: number; note: string | null; view_count: number;
+	first_price: number | null; price_points: number; starred: number; compare: number; note: string | null; view_count: number;
 }
 
 /** IIHS-HLDI insurance losses for a model, % vs the all-vehicle average — see hldi.py. */
@@ -189,6 +191,7 @@ export interface Stats {
 	private: number;        // active private-seller (FSBO) ads
 	new_7d: number;
 	starred: number;
+	compare: number;
 	removed_30d: number;
 	price_changes_7d: number;
 	models: ModelStat[];
@@ -218,13 +221,15 @@ export const api = {
 		if (!r.ok) throw new Error(`${r.status}`);
 		return r.json() as Promise<Hldi>;
 	},
-	setMark: async (vin: string, body: { starred?: boolean; note?: string }) => {
+	setMark: async (vin: string, body: { starred?: boolean; compare?: boolean; note?: string }) => {
 		const r = await fetch(`${BASE}/marks/${vin}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 		if (!r.ok) throw new Error(`${r.status}`);
 		return r.json() as Promise<Mark>;
 	},
 	markViewed: (vin: string) => fetch(`${BASE}/marks/${vin}/viewed`, { method: 'POST' }).then((r) => r.json() as Promise<Mark>),
 	shortlist: () => get<Shortlist>('/shortlist'),
+	selectShortlist: (body: { add_starred?: boolean; clear?: boolean; vins?: string[]; on?: boolean }) =>
+		fetch(`${BASE}/shortlist/select`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<Shortlist>),
 	rankShortlist: async (password: string, prefs: string) => {
 		const r = await fetch(`${BASE}/shortlist/rank`, {
 			method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password, prefs })

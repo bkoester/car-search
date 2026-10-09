@@ -125,7 +125,7 @@ def listings(
                   AND b.model_key=UPPER(SUBSTR(l.model, 1, INSTR(l.model || ' ', ' ') - 1))
                   AND (b.year=l.year OR b.year IS NULL)
                   AND (b.coolant_loop OR b.hv_battery OR b.warranty)) AS tsb_flagged,
-               COALESCE(m.starred, 0) AS starred, m.note, COALESCE(m.view_count, 0) AS view_count, m.last_viewed
+               COALESCE(m.starred, 0) AS starred, COALESCE(m.compare, 0) AS compare, m.note, COALESCE(m.view_count, 0) AS view_count, m.last_viewed
         FROM listings l
         LEFT JOIN marks m ON m.vin = l.vin
         LEFT JOIN ratings r ON r.year=l.year AND r.make=l.make AND r.model=l.model
@@ -214,6 +214,7 @@ def make_complaint_digest(vin: str, body: RefreshBody) -> Any:
 
 class MarkBody(BaseModel):
     starred: Optional[bool] = None
+    compare: Optional[bool] = None   # in the shortlist to be ranked
     note: Optional[str] = None
 
 
@@ -228,6 +229,8 @@ def set_mark(vin: str, body: MarkBody) -> dict[str, Any]:
         conn.execute("INSERT OR IGNORE INTO marks (vin, updated_at) VALUES (?, ?)", (vin, now))
         if body.starred is not None:
             conn.execute("UPDATE marks SET starred=?, updated_at=? WHERE vin=?", (int(body.starred), now, vin))
+        if body.compare is not None:
+            conn.execute("UPDATE marks SET compare=?, updated_at=? WHERE vin=?", (int(body.compare), now, vin))
         if body.note is not None:
             conn.execute("UPDATE marks SET note=?, updated_at=? WHERE vin=?", (body.note.strip() or None, now, vin))
         conn.commit()
@@ -283,9 +286,24 @@ class ShortlistBody(BaseModel):
     prefs: Optional[str] = None   # replaces the stored preference text when given
 
 
+class SelectBody(BaseModel):
+    add_starred: bool = False
+    clear: bool = False
+    vins: list[str] = []
+    on: bool = True
+
+
+@app.post("/api/shortlist/select")
+def select_shortlist(body: SelectBody) -> dict[str, Any]:
+    """Change which cars the shortlist holds. No password: nothing is spent."""
+    with _connect() as conn:
+        shortlist.select(conn, add_starred=body.add_starred, clear=body.clear, vins=body.vins, on=body.on)
+        return shortlist.state(conn)
+
+
 @app.get("/api/shortlist")
 def get_shortlist() -> dict[str, Any]:
-    """Preference text, the starred cars with what data each has, the latest
+    """Preference text, the selected cars with what data each has, the latest
     job and the latest ranking."""
     with _connect() as conn:
         return shortlist.state(conn)
@@ -302,7 +320,7 @@ def _prepare_shortlist(job_id: int):
 
 @app.post("/api/shortlist/rank")
 def rank_shortlist(body: ShortlistBody) -> Any:
-    """Queue a ranking of the starred cars. Spends Bedrock cents per undigested
+    """Queue a ranking of the selected cars. Spends Bedrock cents per undigested
     model-year and a Claude Code run per model-year without a dossier plus one
     for the ranking, so it takes the typed password and fails closed."""
     if not REFRESH_PASSWORD:
@@ -312,9 +330,9 @@ def rank_shortlist(body: ShortlistBody) -> Any:
     with _connect() as conn:
         if body.prefs is not None:
             shortlist.set_prefs(conn, body.prefs)
-        vins = shortlist.starred_vins(conn)
+        vins = shortlist.selected_vins(conn)
         if not vins:
-            return Response(status_code=400, content="no starred cars")
+            return Response(status_code=400, content="no cars selected")
         live = conn.execute("SELECT id FROM shortlist_jobs WHERE status IN ('preparing','queued','running')").fetchone()
         if live:
             return shortlist.state(conn)
@@ -368,7 +386,7 @@ def removed(
                CAST(julianday(l.last_seen) - julianday(l.first_seen) AS INTEGER) AS days_tracked,
                (SELECT price FROM price_history p WHERE p.vin=l.vin ORDER BY seen_at LIMIT 1) AS first_price,
                (SELECT COUNT(*) FROM price_history p WHERE p.vin=l.vin) AS price_points,
-               COALESCE(m.starred, 0) AS starred, m.note, COALESCE(m.view_count, 0) AS view_count
+               COALESCE(m.starred, 0) AS starred, COALESCE(m.compare, 0) AS compare, m.note, COALESCE(m.view_count, 0) AS view_count
         FROM listings l LEFT JOIN marks m ON m.vin = l.vin
         WHERE {' AND '.join(where)}
         ORDER BY l.last_seen DESC LIMIT 1000"""
@@ -428,9 +446,10 @@ def stats() -> dict[str, Any]:
                             "calls_used": run["calls_used"] if run else None,
                             "listings_seen": run["listings_seen"] if run else None, "new_active": new_active}
         starred = conn.execute("SELECT COUNT(*) FROM marks WHERE starred=1").fetchone()[0]
+        compare = conn.execute("SELECT COUNT(*) FROM marks m JOIN listings l ON l.vin=m.vin WHERE m.compare=1").fetchone()[0]
         removed_30d = conn.execute("SELECT COUNT(*) FROM listings WHERE active=0 AND last_seen >= datetime('now', '-30 days')").fetchone()[0]
     return {
-        "starred": starred, "removed_30d": removed_30d,
+        "starred": starred, "compare": compare, "removed_30d": removed_30d,
         "active": totals["n"], "hev": totals["hev"], "phev": totals["phev"],
         "new_cars": totals["new_cars"] or 0, "certified": totals["certified"] or 0,
         "used": totals["used"] or 0, "private": totals["private"] or 0,

@@ -70,7 +70,11 @@
     }
   }
   $effect(() => { if (view === 'shortlist') loadShortlist(); });
-  const carLabel = (vin: string) => { const l = rows.find((r) => r.vin === vin); return l ? `${l.year} ${l.make} ${l.model} ${l.trim ?? ''}` : vin; };
+  const carLabel = (vin: string) => { const c = shortlist?.cars.find((r) => r.vin === vin); return c ? `${c.year} ${c.make} ${c.model} ${c.trim ?? ''}` : vin; };
+  async function changeSelection(body: { add_starred?: boolean; clear?: boolean; vins?: string[]; on?: boolean }) {
+    try { shortlist = await api.selectShortlist(body); if (stats) stats.compare = shortlist.vins.length; for (const r of rows) r.compare = shortlist.vins.includes(r.vin) ? 1 : 0; for (const r of removed) r.compare = shortlist.vins.includes(r.vin) ? 1 : 0; }
+    catch (e) { shortlistErr = String(e); }
+  }
   const chargeStr = (l: { epa_charge240: number | null; epa_charge120: number | null }) =>
     l.epa_charge240 ? `${l.epa_charge240} h @ 240 V${l.epa_charge120 ? ` · ${l.epa_charge120} h @ 120 V` : ''}` : '';
   let expanded = $state<string | null>(null);
@@ -104,6 +108,14 @@
   const daysOld = (iso: string) => Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
 
   // --- Stars, notes, viewed ---------------------------------------------------
+  // Shortlist membership: a checkbox in the list and gone tables, kept on the
+  // server (marks.compare) so phone and laptop see the same set.
+  async function toggleCompare(x: { vin: string; compare: number }, ev: Event) {
+    ev.stopPropagation();
+    const m = await api.setMark(x.vin, { compare: !x.compare });
+    x.compare = m.compare;
+    if (stats) stats.compare += x.compare ? 1 : -1;
+  }
   async function toggleStar(l: Listing, ev: Event) {
     ev.stopPropagation();
     const m = await api.setMark(l.vin, { starred: !l.starred });
@@ -516,7 +528,7 @@
     <button class:active={view === 'table'} onclick={() => (view = 'table')}>list</button>
     <button class:active={view === 'map'} onclick={() => (view = 'map')}>map</button>
     <button class:active={view === 'removed'} onclick={() => (view = 'removed')} title="cars that left the feed recently">gone{stats?.removed_30d ? ` (${stats.removed_30d})` : ''}</button>
-    <button class:active={view === 'shortlist'} onclick={() => (view = 'shortlist')} title="rank the starred cars against your preferences">shortlist{stats?.starred ? ` (${stats.starred})` : ''}</button>
+    <button class:active={view === 'shortlist'} onclick={() => (view = 'shortlist')} title="rank the selected cars against your preferences">shortlist{stats?.compare ? ` (${stats.compare})` : ''}</button>
   </div>
 </div>
 
@@ -530,6 +542,7 @@
       <thead>
         <tr>
           <th onclick={() => sortBy('starred')} title="starred">★</th>
+          <th onclick={() => sortBy('compare')} title="in the shortlist to be ranked">cmp</th>
           <th onclick={() => sortBy('year')}>yr</th>
           <th onclick={() => sortBy('model')}>model</th>
           <th>trim</th>
@@ -551,6 +564,7 @@
         {#each sorted as l (l.vin)}
           <tr class="row" class:expanded={expanded === l.vin} class:viewed={l.view_count > 0} class:starred={!!l.starred} onclick={() => toggle(l.vin)}>
             <td class="star" onclick={(e) => toggleStar(l, e)} title={l.starred ? 'unstar' : 'star this car'}>{l.starred ? '★' : '☆'}</td>
+            <td class="cmp" onclick={(e) => toggleCompare(l, e)} title={l.compare ? 'remove from the shortlist' : 'add to the shortlist to be ranked'}>{l.compare ? '☑' : '☐'}</td>
             <td>{l.year}{#if !l.active}<span class="badge bad gone">gone</span>{/if}</td>
             <td class="model">{l.make} {l.model}</td>
             <td class="muted">{l.trim ?? '—'}</td>
@@ -569,7 +583,7 @@
           </tr>
           {#if expanded === l.vin}
             <tr class="detail">
-              <td colspan="16">
+              <td colspan="17">
                 <div class="detail-grid">
                   {#if l.photo_url}<img src={l.photo_url} alt="{l.year} {l.make} {l.model}" />{/if}
                   <div>
@@ -854,13 +868,14 @@
     <table>
       <thead>
         <tr>
-          <th>★</th><th>gone</th><th title="the seller's days-on-market figure at our last sighting">dom</th><th title="days between first and last sighting by this app">tracked</th><th>yr</th><th>model</th><th>trim</th><th>final price</th><th>first price</th><th>miles</th><th>pt</th><th>cond</th><th>dist</th><th>dealer</th>
+          <th>★</th><th title="in the shortlist to be ranked">cmp</th><th>gone</th><th title="the seller's days-on-market figure at our last sighting">dom</th><th title="days between first and last sighting by this app">tracked</th><th>yr</th><th>model</th><th>trim</th><th>final price</th><th>first price</th><th>miles</th><th>pt</th><th>cond</th><th>dist</th><th>dealer</th>
         </tr>
       </thead>
       <tbody>
         {#each removed as r (r.vin)}
           <tr class:starred={!!r.starred}>
             <td class="star">{r.starred ? '★' : ''}</td>
+            <td class="cmp" onclick={(e) => toggleCompare(r, e)} title={r.compare ? 'remove from the shortlist' : 'add to the shortlist to be ranked'}>{r.compare ? '☑' : '☐'}</td>
             <td>{r.last_seen.slice(0, 10)}</td>
             <td title="days on market reported by the feed when we last saw it">{r.dom ?? '—'}</td>
             <td class="muted" title="days between first and last sighting by this app">{r.days_tracked} d</td>
@@ -890,7 +905,7 @@
       {@const job = shortlist.job}
       {@const busy = job && (job.status === 'preparing' || job.status === 'queued' || job.status === 'running')}
       <p class="muted count-line">
-        {shortlist.vins.length} starred cars, listed and gone. A ranking pulls a complaint digest and a research dossier for every model-year that lacks one, then Claude Code ranks the cars against the preferences below.
+        {shortlist.vins.length} cars selected with the ☐ box in the list and gone tables. A ranking pulls a complaint digest and a research dossier for every model-year that lacks one, then Claude Code ranks the cars against the preferences below.
       </p>
       <div class="sl-grid">
         <div>
@@ -911,16 +926,23 @@
               <button class="btn" type="button" onclick={() => { askShortlistPw = false; shortlistPw = ''; }}>cancel</button>
             </form>
           {:else}
-            <button class="btn" onclick={() => (askShortlistPw = true)} disabled={!shortlist.vins.length}>▸ {shortlist.ranking ? 're-rank' : 'rank'} the {shortlist.vins.length} starred cars</button>
+            <button class="btn" onclick={() => (askShortlistPw = true)} disabled={!shortlist.vins.length}>▸ {shortlist.ranking ? 're-rank' : 'rank'} the {shortlist.vins.length} selected cars</button>
           {/if}
           {#if job?.status === 'failed'}<p class="error">last run failed: {job.error}</p>{/if}
         </div>
         <div>
-          <p class="bul-head"><b>cars and their data</b></p>
+          <p class="bul-head"><b>selected cars</b>
+            <span class="muted"> · </span><button class="link-btn" onclick={() => changeSelection({ add_starred: true })} disabled={!!busy}>add all starred{stats?.starred ? ` (${stats.starred})` : ''}</button>
+            <span class="muted"> · </span><button class="link-btn" onclick={() => changeSelection({ clear: true })} disabled={!!busy || !shortlist.vins.length}>clear</button>
+          </p>
+          {#if !shortlist.vins.length}<p class="muted">nothing selected yet — tick ☐ next to a car in the list or gone view, or add all starred.</p>{/if}
           <ul class="sl-ready">
             {#each shortlist.readiness as r (r.vin)}
+              {@const c = shortlist.cars.find((x) => x.vin === r.vin)}
               <li>
+                <button class="link-btn x" onclick={() => changeSelection({ vins: [r.vin], on: false })} disabled={!!busy} title="remove">✕</button>
                 <span class="sl-car">{carLabel(r.vin)}</span>
+                {#if c}<span class="muted"> · {money(c.price)} · {fmt(c.miles)} mi · {c.distance_mi != null ? Math.round(c.distance_mi) + ' mi' : ''}{c.active ? '' : ' · gone'}</span>{/if}
                 <span class="muted"> · digest {r.digest ? '✓' : '—'} · dossier {r.dossier ? '✓' : r.research === 'queued' || r.research === 'running' ? r.research + '…' : r.research === 'failed' ? 'failed' : '—'}</span>
               </li>
             {/each}
@@ -928,7 +950,7 @@
         </div>
       </div>
       {#if shortlist.ranking}
-        <p class="bul-head"><b>ranking</b> <span class="muted">· {shortlist.ranking.created_at.slice(0, 16).replace('T', ' ')} UTC · {shortlist.ranking.vins.length} cars{shortlist.ranking.duration_ms ? ` · ${mins(shortlist.ranking.duration_ms)}` : ''}{shortlist.ranking.vins.length !== shortlist.vins.length ? ' · the starred set has changed since' : ''}</span></p>
+        <p class="bul-head"><b>ranking</b> <span class="muted">· {shortlist.ranking.created_at.slice(0, 16).replace('T', ' ')} UTC · {shortlist.ranking.vins.length} cars{shortlist.ranking.duration_ms ? ` · ${mins(shortlist.ranking.duration_ms)}` : ''}{JSON.stringify([...shortlist.ranking.vins].sort()) !== JSON.stringify([...shortlist.vins].sort()) ? ' · the selection has changed since' : ''}</span></p>
         <div class="md sl-md">{@html md(shortlist.ranking.markdown)}</div>
         <details class="muted sl-prefs-used"><summary>preferences used for this ranking</summary><pre>{shortlist.ranking.prefs}</pre></details>
       {/if}
@@ -1073,6 +1095,12 @@
   .fold .flag-n { color: var(--amber); }
   td.star { cursor: pointer; color: var(--muted); font-size: 14px; padding-left: 4px; padding-right: 2px; }
   tr.starred td.star { color: var(--amber); }
+  td.cmp { cursor: pointer; color: var(--muted); font-size: 14px; padding-left: 2px; padding-right: 2px; }
+  td.cmp:hover { color: var(--text); }
+  .link-btn { background: none; border: 0; color: var(--cyan); font-family: inherit; font-size: 12px; cursor: pointer; padding: 0; }
+  .link-btn:disabled { opacity: 0.5; cursor: default; }
+  .link-btn.x { color: var(--muted); margin-right: 4px; }
+  .link-btn.x:hover { color: var(--red, #d95926); }
   tr.viewed td { color: var(--muted); }
   tr.viewed td.model { color: var(--text); opacity: 0.85; }
   .badge.gone { margin-left: 6px; }
