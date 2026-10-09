@@ -151,6 +151,7 @@ def claim_next(conn) -> dict | None:
         conn.execute("UPDATE shortlist_jobs SET status='running', started_at=? WHERE id=?", (_now(), job["id"]))
         conn.commit()
         d = dict(job)
+        d["vins"] = vins
         d["kind"] = "shortlist"
         d["prompt"] = build_prompt(conn, vins, job["prefs"])
         return d
@@ -261,15 +262,33 @@ def _car_packet(conn, vin: str) -> str:
             p.append(f"- IIHS-HLDI insurance losses ('{h['vehicle']}', {h['span']}): overall {h['all_pct']:+d}% vs the all-vehicle average, collision {h['collision_pct']:+d}%, comprehensive {h['comprehensive_pct']:+d}%.")
     except Exception:
         pass
-    s = conn.execute("SELECT n, summary_md FROM complaint_summaries WHERE year=? AND make=? AND model_key=?", (y, mk, key)).fetchone()
-    if s and s["summary_md"]:
-        p.append(f"- Complaint digest ({s['n']} NHTSA complaints):\n" + _indent(s["summary_md"]))
-    d = conn.execute("SELECT markdown FROM dossiers WHERE year=? AND make=? AND model_key=?", (y, mk, key)).fetchone()
-    if d:
-        p.append("- Research dossier for the model-year:\n" + _indent(d["markdown"]))
-    else:
-        p.append("- No research dossier for this model-year (research failed or was not run): judge reliability from the complaint data and your own knowledge, and say so.")
+    p.append(f"- Model-year background: see \"{y} {mk} {key}\" below.")
     return "\n".join(p)
+
+
+def _background(conn, vins: list[str]) -> str:
+    """The complaint digest and research dossier once per model-year — several
+    shortlisted cars usually share one, and a dossier is ~900 words."""
+    seen, out = [], []
+    for vin in vins:
+        my = _my(conn, vin)
+        if not my or my in seen:
+            continue
+        seen.append(my)
+        y, mk, key = my
+        sec = [f"### {y} {mk} {key}"]
+        s = conn.execute("SELECT n, summary_md FROM complaint_summaries WHERE year=? AND make=? AND model_key=?", (y, mk, key)).fetchone()
+        if s and s["summary_md"]:
+            sec.append(f"Complaint digest ({s['n']} NHTSA complaints):\n" + _indent(s["summary_md"]))
+        else:
+            sec.append("No complaint digest (no NHTSA complaints on file, or not digested).")
+        d = conn.execute("SELECT markdown FROM dossiers WHERE year=? AND make=? AND model_key=?", (y, mk, key)).fetchone()
+        if d:
+            sec.append("Research dossier:\n" + _indent(d["markdown"]))
+        else:
+            sec.append("No research dossier (research failed or was not run): judge reliability from the complaint data and your own knowledge, and say so.")
+        out.append("\n".join(sec))
+    return "\n\n".join(out)
 
 
 def _indent(text: str) -> str:
@@ -277,10 +296,10 @@ def _indent(text: str) -> str:
 
 
 def build_prompt(conn, vins: list[str], prefs: str) -> str:
-    # Several cars share a model-year; the dossier and digest repeat per car so
-    # each packet stands alone. Dossiers are ~900 words, so a 13-car shortlist
-    # is on the order of 15k words — fine for one run.
+    # One packet per car, then the model-year background once each: a 13-car
+    # shortlist over 9 model-years comes to ~10k words.
     packets = "\n\n".join(_car_packet(conn, v) for v in vins)
+    background = _background(conn, vins)
     return f"""You are helping one buyer in Ann Arbor, Michigan choose among the hybrid and plug-in cars on their shortlist. Rank the cars for THIS buyer, using only the data below and general knowledge of these models. Do not search the web. Do not invent facts about a specific car: where the listing does not say (heated seats, accident history), infer from the trim or model-year and label it unconfirmed.
 
 The buyer's preferences, in their words:
@@ -288,7 +307,13 @@ The buyer's preferences, in their words:
 
 Cars marked GONE have left the listings feed, usually because they sold; rank them too (the buyer may call to check, or the car may be relisted) but put the still-listed cars first within any tie and say which are gone.
 
+## The cars
+
 {packets}
+
+## Model-year background
+
+{background}
 
 Write the result in Markdown with exactly these sections, nothing before the first heading:
 
