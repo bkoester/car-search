@@ -32,7 +32,7 @@ DEFAULT_PREFS = """What I value, roughly in order:
 - Reliability: model-years with few owner complaints, no open hybrid-system problems, and sensible ownership cost.
 - Heated seats (front at least).
 - Not too far from Ann Arbor, MI — closer is better; over about 60 miles needs a good reason.
-Also worth weighing: a clean title and one-owner history, a certified (CPO) warranty, and whether the asking price is fair for the model-year."""
+Also worth weighing: a certified (CPO) warranty, a one-owner or clean-title flag when the listing reports one, and whether the asking price is fair for the model-year."""
 
 PREFS_KEY = "shortlist_prefs"
 
@@ -216,13 +216,12 @@ def _car_packet(conn, vin: str) -> str:
     hist = conn.execute("SELECT seen_at, price FROM price_history WHERE vin=? ORDER BY seen_at", (vin,)).fetchall()
     if len(hist) > 1:
         p.append("- Price history: " + " → ".join(f"${h['price']:,} ({h['seen_at'][:10]})" for h in hist))
-    cf = []
-    if l["carfax_1_owner"] is not None:
-        cf.append("one owner" if l["carfax_1_owner"] else "more than one owner")
-    if l["carfax_clean_title"] is not None:
-        cf.append("clean title" if l["carfax_clean_title"] else "title NOT clean")
-    if cf:
-        p.append("- Carfax flags from the listing: " + ", ".join(cf) + ".")
+    # Marketcheck's Carfax flags are only trustworthy when set: 0 is the value
+    # for most listings (1,174 of 1,423 active on 2026-10-09), i.e. "not
+    # reported", not "branded title" or "several owners".
+    cf = [s for s, v in (("one owner", l["carfax_1_owner"]), ("clean title", l["carfax_clean_title"])) if v]
+    p.append("- Carfax flags in the listing: " + (", ".join(cf) + "." if cf else
+             "none reported (most listings report none; this is NOT evidence of a branded title or multiple owners)."))
     feats = json.loads(l["features"] or "[]")
     flat = []
     for f in feats:
@@ -319,7 +318,7 @@ Write the result in Markdown with exactly these sections, nothing before the fir
 
 ## Ranking
 A numbered list, best first. For each car, on its own lines:
-- **Rank. Year Make Model Trim — $price, miles, distance, status** (status = listed or gone)
+- **Year Make Model Trim — $price, miles, distance, status** (status = listed or gone; the list number is the rank)
 - Verdict: two or three sentences on why it sits here for this buyer.
 - Scores: one line like `mileage 4/5 · price 3/5 · reliability 5/5 · heated seats yes/likely/unknown/no · distance 2/5`, scored against the other cars on this list, not the whole market.
 - Watch out: the one or two things to check or ask before a test drive, specific to this car or model-year.
