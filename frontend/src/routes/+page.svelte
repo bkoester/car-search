@@ -342,7 +342,7 @@
   let L: any = null;
 
   // --- Map encoding: colour AND size follow price, so deals jump out ---------
-  // 'rel' (default): price vs the median of the same make+model+condition AND
+  // 'rel' (default): price vs the median of the same make+model family+powertrain+condition AND
   // model year in the loaded set (widened to ±1 year, then any year, until
   // there are 3 comparables — a 2012 Prius must not look like a deal next to
   // 2024s) — a diverging scale (aqua = below median, gray = about the median,
@@ -358,8 +358,10 @@
   const NO_PRICE = '#5E6B5E';
   const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   type Comparable = { med: number; n: number; span: string };
+  // Same car under any of the feed's names (Prius Prime / Prius Plug-in Hybrid): family + powertrain.
+  const compKey = (l: Listing) => `${l.make}|${(l.family ?? l.model ?? '').toUpperCase()}|${l.powertrain}|${l.condition}`;
   function comparables(l: Listing, byKey: Map<string, { year: number | null; price: number }[]>): Comparable | null {
-    const pool = byKey.get(`${l.make}|${l.model}|${l.condition}`) ?? [];
+    const pool = byKey.get(compKey(l)) ?? [];
     const y = l.year ?? 0;
     for (const [tol, span] of [[0, `${y}`], [1, `${y - 1}–${y + 1}`], [Infinity, 'any year']] as [number, string][]) {
       const v = pool.filter((r) => Math.abs((r.year ?? 0) - y) <= tol).map((r) => r.price);
@@ -381,7 +383,7 @@
     const deal = Math.max(0, Math.min(1, -rel / 0.25));   // 25% under median = biggest dot
     const pct = Math.abs(Math.round(rel * 100));
     return { color: step[1], radius: 4 + 5 * deal, deal,
-      note: `${pct}% ${rel < 0 ? 'below' : 'above'} the ${money(Math.round(g.med))} median of ${g.n} ${isPrivate(l) ? 'dealer ' : ''}${l.condition ?? ''} ${l.make} ${l.model} (${g.span})` };
+      note: `${pct}% ${rel < 0 ? 'below' : 'above'} the ${money(Math.round(g.med))} median of ${g.n} ${isPrivate(l) ? 'dealer ' : ''}${l.condition ?? ''} ${l.make} ${l.family ?? l.model}${l.powertrain === 'PHEV' ? ' plug-in' : ''} (${g.span})` };
   }
 
   async function ensureMap() {
@@ -401,12 +403,12 @@
       markerLayer = L.layerGroup().addTo(map);
     }
     markerLayer.clearLayers();
-    // Comparables per make+model+condition over the whole loaded set (the
+    // Comparables per make+family+powertrain+condition over the whole loaded set (the
     // filters already scope `rows`), and the sorted price list for percentiles.
     const byKey = new Map<string, { year: number | null; price: number }[]>();
     // Private ads are left out of the pool, so an owner's price is measured
     // against what dealers ask for the same car, not against other owners.
-    for (const r of rows) if (r.price && !isPrivate(r)) { const k = `${r.make}|${r.model}|${r.condition}`; (byKey.get(k) ?? byKey.set(k, []).get(k)!).push({ year: r.year, price: r.price }); }
+    for (const r of rows) if (r.price && !isPrivate(r)) { const k = compKey(r); (byKey.get(k) ?? byKey.set(k, []).get(k)!).push({ year: r.year, price: r.price }); }
     const sortedPrices = rows.filter((r) => r.price).map((r) => r.price!).sort((a, b) => a - b);
     // Draw the best deals last so they sit on top of the pile.
     const drawn = sorted.filter((l) => l.latitude != null && l.longitude != null)
@@ -517,7 +519,7 @@
   <select bind:value={model} onchange={load}>
     <option value="">all models</option>
     {#each stats?.models ?? [] as m}
-      <option value={m.model}>{m.model} ({m.n})</option>
+      <option value={`${m.model}|${m.powertrain}`}>{m.model}{m.powertrain === 'PHEV' ? ' plug-in' : ''} ({m.n})</option>
     {/each}
   </select>
   <input placeholder="min year" size="8" bind:value={yearMin} onchange={load} />

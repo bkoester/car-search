@@ -8,6 +8,7 @@ export interface Listing {
 	year: number | null;
 	make: string | null;
 	model: string | null;
+	family: string | null;         // model without the powertrain suffix (Prius Prime -> Prius)
 	trim: string | null;
 	powertrain: 'HEV' | 'PHEV' | null;
 	body_type: string | null;
@@ -169,7 +170,7 @@ export interface HistoryStint {
 }
 
 export interface ModelStat {
-	model: string;
+	model: string;                 // make + model family (one row per family + powertrain)
 	powertrain: string;
 	n: number;
 	min_price: number;

@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -60,9 +61,22 @@ def healthz() -> dict:
     return {"ok": True}
 
 
+# Marketcheck names one car several ways across model years ("Prius Prime" ->
+# "Prius Plug-in Hybrid", "Camry Hybrid" -> "Camry", "ES 300h" / "ES Hybrid").
+# The family is the model with the powertrain suffix dropped; family +
+# powertrain is what the model filter, the stats table and the price
+# comparison group on. Body variants ("Prius c", "Civic Hatchback") stay apart.
+_VARIANT = re.compile(r"\s+(plug-in hybrid|plug-in|hybrid|prime|energi|\d+h)$", re.I)
+
+
+def family(model: Optional[str]) -> Optional[str]:
+    return _VARIANT.sub("", model.strip()) if model else model
+
+
 def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
+    conn.create_function("family", 1, family, deterministic=True)
     conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
@@ -74,12 +88,20 @@ LISTING_SORTS = {
 }
 
 
+def _model_filter(model: str, where: list, args: list) -> None:
+    """'Toyota Prius|PHEV' (the dropdown's value) or a bare 'Toyota Prius'."""
+    fam, _, pt = model.partition("|")
+    where.append("UPPER(l.make || ' ' || family(l.model))=UPPER(?)"); args.append(fam)
+    if pt in ("HEV", "PHEV"):
+        where.append("l.powertrain=?"); args.append(pt)
+
+
 @app.get("/api/listings")
 def listings(
     powertrain: Optional[str] = None,          # HEV | PHEV
     condition: Optional[str] = None,           # new | certified | used
     seller: Optional[str] = None,              # dealer | private | online
-    model: Optional[str] = None,               # "Toyota Prius" make+model
+    model: Optional[str] = None,               # "Toyota Prius|PHEV" make+family|powertrain
     year_min: int = Query(0), year_max: int = Query(9999),
     price_min: int = Query(0), price_max: int = Query(10**7),
     miles_max: int = Query(10**7),
@@ -106,13 +128,13 @@ def listings(
     if seller in ("dealer", "private", "online"):
         where.append("COALESCE(l.seller_type,'dealer')=?"); args.append(seller)
     if model:
-        where.append("(l.make || ' ' || l.model)=?"); args.append(model)
+        _model_filter(model, where, args)
     where.append("COALESCE(l.year,0) BETWEEN ? AND ?"); args += [year_min, year_max]
     where.append("COALESCE(l.price,0) BETWEEN ? AND ?"); args += [price_min, price_max]
     where.append("COALESCE(l.miles,0) <= ?"); args.append(miles_max)
     where.append("COALESCE(l.distance_mi,0) <= ?"); args.append(distance_max)
     sql = f"""
-        SELECT l.*, r.nhtsa_overall, r.complaints, r.recalls,
+        SELECT l.*, family(l.model) AS family, r.nhtsa_overall, r.complaints, r.recalls,
                r.epa_combined_mpg, r.epa_type, r.epa_electric_range,
                -- charge times only make sense on a plug-in; the EPA match for an HEV
                -- can land on the PHEV sibling's record (Prius -> Prius Prime)
@@ -379,7 +401,7 @@ def removed(
     if seller in ("dealer", "private", "online"):
         where.append("COALESCE(l.seller_type,'dealer')=?"); args.append(seller)
     if model:
-        where.append("(l.make || ' ' || l.model)=?"); args.append(model)
+        _model_filter(model, where, args)
     sql = f"""
         SELECT l.vin, l.year, l.make, l.model, l.trim, l.powertrain, l.condition, l.price, l.miles,
                l.dealer_name, l.dealer_city, l.seller_type, l.source, l.distance_mi, l.listing_url, l.first_seen, l.last_seen, l.dom,
@@ -418,11 +440,11 @@ def stats() -> dict[str, Any]:
                    SUM(condition='used') used, SUM(seller_type='private') private
             FROM listings WHERE active=1""").fetchone()
         models = [dict(r) for r in conn.execute("""
-            SELECT make || ' ' || model AS model, powertrain, COUNT(*) n,
+            SELECT make || ' ' || MAX(family(model)) AS model, powertrain, COUNT(*) n,
                    MIN(price) min_price, CAST(AVG(price) AS INT) avg_price,
                    MAX(price) max_price, CAST(AVG(miles) AS INT) avg_miles
             FROM listings WHERE active=1 AND price > 0
-            GROUP BY 1, 2 ORDER BY n DESC""")]
+            GROUP BY make, UPPER(family(model)), powertrain ORDER BY n DESC""")]
         last = conn.execute(
             "SELECT * FROM refreshes ORDER BY started_at DESC LIMIT 1").fetchone()
         calls = csdb.calls_this_month(conn)
