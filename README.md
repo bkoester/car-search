@@ -25,7 +25,9 @@ the $299/mo tier. Online-delivery retailers whose inventory *is* local
 Dealer-group sites that re-list every store nationwide at the group's Michigan
 address (`GROUP_SITES` in `fetch.py`: Victory Automotive Group's two sites) are
 skipped at ingest and their stored rows deleted on each refresh; the group's
-local stores list under their own domains and are kept.
+local stores list under their own domains and are kept. So are new cars under
+placeholder VINs (positions 14-17 not all digits): Toyota dealers list
+allocated / in-transit units that way, and the link lands on a generic search.
 
 ## Map: where the deals are
 
