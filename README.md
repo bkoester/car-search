@@ -22,6 +22,10 @@ within 100 miles — so Carvana matches are countable but not retrievable withou
 the $299/mo tier. Online-delivery retailers whose inventory *is* local
 (driveway.com, rightway.com, …) come through the normal sweep and are tagged
 `seller_type=online`. MHEV (48-volt mild hybrids) is deliberately excluded.
+Dealer-group sites that re-list every store nationwide at the group's Michigan
+address (`GROUP_SITES` in `fetch.py`: Victory Automotive Group's two sites) are
+skipped at ingest and their stored rows deleted on each refresh; the group's
+local stores list under their own domains and are kept.
 
 ## Map: where the deals are
 
@@ -153,7 +157,9 @@ Every row has a star; starred cars stay in the "★ starred" filter even after
 they are delisted (marked *gone*). Expanding a row records a view (count + last
 time, shown in the row and dimming it in the table) and exposes a free-text
 note saved on blur. The `marks` table holds all of it per VIN; the "viewed" and
-"not yet viewed" filters use it. No password — nothing is spent.
+"not yet viewed" filters use it. No password — nothing is spent. The ⛔
+column rules a car out (`marks.ruled_out`): the row stays, struck through, in
+the list and gone tables; "hide ruled out" and "⛔ ruled out" filter on it.
 
 ## Research dossier (Claude Code on the host)
 

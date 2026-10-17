@@ -69,6 +69,12 @@ EXTRA_MODELS = ["Niro"]
 # listing seller_type so the UI can distinguish "drive there" from "delivered".
 ONLINE_DOMAINS = {"carvana.com", "driveway.com", "vroom.com", "shift.com",
                   "carmax.com", "echopark.com"}
+# Dealer-group websites that re-list every store's cars, nationwide, pinned to
+# the group's Michigan address (a "Victory Automotive Group, Ann Arbor" Prius
+# Prime was at Freeway Toyota of Hanford, CA). A car at one of the group's
+# local stores is also listed under that store's own domain, so dropping these
+# loses nothing near here.
+GROUP_SITES = {"victoryautomotivegroup.com", "victoryautospecials.com"}
 
 
 class BudgetExceeded(RuntimeError):
@@ -317,6 +323,8 @@ def refresh(conn, include_new: bool = False, include_private: bool = True) -> di
                     new_n += is_new
                     drop_n += dropped
                     continue
+                if (row["source"] or "") in GROUP_SITES:
+                    continue
                 seller_type = "online" if (row["source"] or "") in ONLINE_DOMAINS else "dealer"
                 seen_vins.add(row["vin"])
                 is_new, dropped = _upsert(conn, row, seller_type, now)
@@ -348,6 +356,7 @@ def refresh(conn, include_new: bool = False, include_private: bool = True) -> di
             f"UPDATE listings SET active=0 WHERE active=1 AND condition IN ({cmarks}) "
             f"AND COALESCE(seller_type,'dealer') != 'private' AND vin NOT IN ({qmarks})",
             list(swept) + list(seen_vins))
+    drop_group_sites(conn)
     # Private ads are judged only by the private sweep, and only if it ran clean.
     if private_vins and "private" not in failed_types:
         conn.execute(
@@ -362,6 +371,20 @@ def refresh(conn, include_new: bool = False, include_private: bool = True) -> di
             "private_swept": include_private, "new": new_n, "price_drops": drop_n,
             "calls": calls, "errors": errors, "warnings": warnings,
             "splits": splits, "new_swept": include_new}
+
+
+def drop_group_sites(conn) -> int:
+    """Delete stored GROUP_SITES listings (and their price history) so they
+    don't linger as 'gone'. Marks (notes, views) are kept; a starred or
+    shortlisted car is kept whole."""
+    q = ",".join("?" * len(GROUP_SITES))
+    keep = "SELECT vin FROM marks WHERE starred=1 OR compare=1"
+    vins = [r[0] for r in conn.execute(
+        f"SELECT vin FROM listings WHERE source IN ({q}) AND vin NOT IN ({keep})", list(GROUP_SITES))]
+    for v in vins:
+        conn.execute("DELETE FROM price_history WHERE vin=?", (v,))
+        conn.execute("DELETE FROM listings WHERE vin=?", (v,))
+    return len(vins)
 
 
 HISTORY_CACHE_DAYS = 7

@@ -107,7 +107,7 @@ def listings(
     miles_max: int = Query(10**7),
     distance_max: float = Query(1e6),
     include_inactive: bool = Query(False),
-    mark: Optional[str] = None,                # starred | viewed | unviewed
+    mark: Optional[str] = None,                # starred | viewed | unviewed | ruled_out | not_ruled_out
     sort: str = Query("price"), order: str = Query("asc"),
 ) -> dict[str, Any]:
     sort_sql = LISTING_SORTS.get(sort, "price")
@@ -121,6 +121,10 @@ def listings(
         where.append("COALESCE(m.view_count,0) > 0")
     elif mark == "unviewed":
         where.append("COALESCE(m.view_count,0) = 0")
+    elif mark == "ruled_out":
+        where.append("m.ruled_out=1")
+    elif mark == "not_ruled_out":
+        where.append("COALESCE(m.ruled_out,0) = 0")
     if powertrain in ("HEV", "PHEV"):
         where.append("l.powertrain=?"); args.append(powertrain)
     if condition in ("new", "certified", "used"):
@@ -147,7 +151,7 @@ def listings(
                   AND b.model_key=UPPER(SUBSTR(l.model, 1, INSTR(l.model || ' ', ' ') - 1))
                   AND (b.year=l.year OR b.year IS NULL)
                   AND (b.coolant_loop OR b.hv_battery OR b.warranty)) AS tsb_flagged,
-               COALESCE(m.starred, 0) AS starred, COALESCE(m.compare, 0) AS compare, m.note, COALESCE(m.view_count, 0) AS view_count, m.last_viewed
+               COALESCE(m.starred, 0) AS starred, COALESCE(m.compare, 0) AS compare, COALESCE(m.ruled_out, 0) AS ruled_out, m.note, COALESCE(m.view_count, 0) AS view_count, m.last_viewed
         FROM listings l
         LEFT JOIN marks m ON m.vin = l.vin
         LEFT JOIN ratings r ON r.year=l.year AND r.make=l.make AND r.model=l.model
@@ -237,6 +241,7 @@ def make_complaint_digest(vin: str, body: RefreshBody) -> Any:
 class MarkBody(BaseModel):
     starred: Optional[bool] = None
     compare: Optional[bool] = None   # in the shortlist to be ranked
+    ruled_out: Optional[bool] = None # looked at and rejected
     note: Optional[str] = None
 
 
@@ -253,6 +258,8 @@ def set_mark(vin: str, body: MarkBody) -> dict[str, Any]:
             conn.execute("UPDATE marks SET starred=?, updated_at=? WHERE vin=?", (int(body.starred), now, vin))
         if body.compare is not None:
             conn.execute("UPDATE marks SET compare=?, updated_at=? WHERE vin=?", (int(body.compare), now, vin))
+        if body.ruled_out is not None:
+            conn.execute("UPDATE marks SET ruled_out=?, updated_at=? WHERE vin=?", (int(body.ruled_out), now, vin))
         if body.note is not None:
             conn.execute("UPDATE marks SET note=?, updated_at=? WHERE vin=?", (body.note.strip() or None, now, vin))
         conn.commit()
@@ -408,7 +415,7 @@ def removed(
                CAST(julianday(l.last_seen) - julianday(l.first_seen) AS INTEGER) AS days_tracked,
                (SELECT price FROM price_history p WHERE p.vin=l.vin ORDER BY seen_at LIMIT 1) AS first_price,
                (SELECT COUNT(*) FROM price_history p WHERE p.vin=l.vin) AS price_points,
-               COALESCE(m.starred, 0) AS starred, COALESCE(m.compare, 0) AS compare, m.note, COALESCE(m.view_count, 0) AS view_count
+               COALESCE(m.starred, 0) AS starred, COALESCE(m.compare, 0) AS compare, COALESCE(m.ruled_out, 0) AS ruled_out, m.note, COALESCE(m.view_count, 0) AS view_count
         FROM listings l LEFT JOIN marks m ON m.vin = l.vin
         WHERE {' AND '.join(where)}
         ORDER BY l.last_seen DESC LIMIT 1000"""

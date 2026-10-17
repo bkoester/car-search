@@ -15,7 +15,7 @@
   // Owner ads linger long after the car is gone — nobody takes them down.
   const STALE_DOM = 90;
   const isPrivate = (l: { seller_type: string | null }) => l.seller_type === 'private';
-  let mark = $state('');            // '' | starred | viewed | unviewed
+  let mark = $state('');            // '' | starred | viewed | unviewed | ruled_out | not_ruled_out
   let model = $state('');
   let yearMin = $state('');
   let priceMax = $state('');
@@ -115,6 +115,12 @@
     const m = await api.setMark(x.vin, { compare: !x.compare });
     x.compare = m.compare;
     if (stats) stats.compare += x.compare ? 1 : -1;
+  }
+  // Ruled out: looked at and rejected. The row stays, struck through.
+  async function toggleRuledOut(x: { vin: string; ruled_out: number }, ev: Event) {
+    ev.stopPropagation();
+    const m = await api.setMark(x.vin, { ruled_out: !x.ruled_out });
+    x.ruled_out = m.ruled_out;
   }
   async function toggleStar(l: Listing, ev: Event) {
     ev.stopPropagation();
@@ -515,10 +521,12 @@
     <option value="starred">★ starred{stats?.starred ? ` (${stats.starred})` : ''}</option>
     <option value="viewed">viewed</option>
     <option value="unviewed">not yet viewed</option>
+    <option value="not_ruled_out">hide ruled out</option>
+    <option value="ruled_out">⛔ ruled out</option>
   </select>
   <select bind:value={model} onchange={load}>
     <option value="">all models</option>
-    {#each stats?.models ?? [] as m}
+    {#each [...(stats?.models ?? [])].sort((a, b) => a.model.localeCompare(b.model) || a.powertrain.localeCompare(b.powertrain)) as m}
       <option value={`${m.model}|${m.powertrain}`}>{m.model}{m.powertrain === 'PHEV' ? ' plug-in' : ''} ({m.n})</option>
     {/each}
   </select>
@@ -545,6 +553,7 @@
         <tr>
           <th onclick={() => sortBy('starred')} title="starred">★</th>
           <th onclick={() => sortBy('compare')} title="in the shortlist to be ranked">cmp</th>
+          <th onclick={() => sortBy('ruled_out')} title="ruled out">⛔</th>
           <th onclick={() => sortBy('year')}>yr</th>
           <th onclick={() => sortBy('model')}>model</th>
           <th>trim</th>
@@ -564,9 +573,10 @@
       </thead>
       <tbody>
         {#each sorted as l (l.vin)}
-          <tr class="row" class:expanded={expanded === l.vin} class:viewed={l.view_count > 0} class:starred={!!l.starred} onclick={() => toggle(l.vin)}>
+          <tr class="row" class:expanded={expanded === l.vin} class:viewed={l.view_count > 0} class:starred={!!l.starred} class:ruled-out={!!l.ruled_out} onclick={() => toggle(l.vin)}>
             <td class="star" onclick={(e) => toggleStar(l, e)} title={l.starred ? 'unstar' : 'star this car'}>{l.starred ? '★' : '☆'}</td>
             <td class="cmp" onclick={(e) => toggleCompare(l, e)} title={l.compare ? 'remove from the shortlist' : 'add to the shortlist to be ranked'}>{l.compare ? '☑' : '☐'}</td>
+            <td class="rule" onclick={(e) => toggleRuledOut(l, e)} title={l.ruled_out ? 'ruled out — click to restore' : 'rule this car out'}>⛔</td>
             <td>{l.year}{#if !l.active}<span class="badge bad gone">gone</span>{/if}</td>
             <td class="model">{l.make} {l.model}</td>
             <td class="muted">{l.trim ?? '—'}</td>
@@ -870,14 +880,15 @@
     <table>
       <thead>
         <tr>
-          <th>★</th><th title="in the shortlist to be ranked">cmp</th><th>gone</th><th title="the seller's days-on-market figure at our last sighting">dom</th><th title="days between first and last sighting by this app">tracked</th><th>yr</th><th>model</th><th>trim</th><th>final price</th><th>first price</th><th>miles</th><th>pt</th><th>cond</th><th>dist</th><th>dealer</th>
+          <th>★</th><th title="in the shortlist to be ranked">cmp</th><th title="ruled out">⛔</th><th>gone</th><th title="the seller's days-on-market figure at our last sighting">dom</th><th title="days between first and last sighting by this app">tracked</th><th>yr</th><th>model</th><th>trim</th><th>final price</th><th>first price</th><th>miles</th><th>pt</th><th>cond</th><th>dist</th><th>dealer</th>
         </tr>
       </thead>
       <tbody>
         {#each removed as r (r.vin)}
-          <tr class:starred={!!r.starred}>
+          <tr class:starred={!!r.starred} class:ruled-out={!!r.ruled_out}>
             <td class="star">{r.starred ? '★' : ''}</td>
             <td class="cmp" onclick={(e) => toggleCompare(r, e)} title={r.compare ? 'remove from the shortlist' : 'add to the shortlist to be ranked'}>{r.compare ? '☑' : '☐'}</td>
+            <td class="rule" onclick={(e) => toggleRuledOut(r, e)} title={r.ruled_out ? 'ruled out — click to restore' : 'rule this car out'}>⛔</td>
             <td>{r.last_seen.slice(0, 10)}</td>
             <td title="days on market reported by the feed when we last saw it">{r.dom ?? '—'}</td>
             <td class="muted" title="days between first and last sighting by this app">{r.days_tracked} d</td>
@@ -1099,6 +1110,11 @@
   tr.starred td.star { color: var(--amber); }
   td.cmp { cursor: pointer; color: var(--muted); font-size: 14px; padding-left: 2px; padding-right: 2px; }
   td.cmp:hover { color: var(--text); }
+  /* ⛔ is faint until used; a ruled-out row is struck through and dimmed */
+  td.rule { cursor: pointer; font-size: 12px; padding-left: 2px; padding-right: 2px; opacity: 0.18; filter: grayscale(1); }
+  td.rule:hover { opacity: 0.6; }
+  tr.ruled-out td.rule { opacity: 1; filter: none; }
+  tr.ruled-out td:not(.star):not(.cmp):not(.rule) { text-decoration: line-through; text-decoration-color: var(--red, #d95926); opacity: 0.45; }
   .link-btn { background: none; border: 0; color: var(--cyan); font-family: inherit; font-size: 12px; cursor: pointer; padding: 0; }
   .link-btn:disabled { opacity: 0.5; cursor: default; }
   .link-btn.x { color: var(--muted); margin-right: 4px; }
