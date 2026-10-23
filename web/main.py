@@ -4,7 +4,7 @@ Serves the built SvelteKit frontend and a JSON API over the fetcher's SQLite
 database. Mirrors the big-ten-jobs serve pattern (shared basic-auth password,
 /healthz, static fallback) with one difference: this app owns writes too — a
 POST /api/refresh runs the Marketcheck fetch in a background thread, guarded
-by the same monthly call budget the timer respects.
+by the monthly call budget. There is no timer: every refresh is manual.
 
 Run locally:
     CAR_SEARCH_DB=./dev.db MARKETCHECK_API_KEY=... \
@@ -202,6 +202,7 @@ def listing_complaints(vin: str) -> Any:
 class RefreshBody(BaseModel):
     password: str = ""
     include_new: bool = False   # also sweep new cars (~26 extra calls); opt-in only
+    scope: Optional[str] = None # "camry-prius": used Camry/Prius + Toyota plug-ins only (~7 calls)
 
 
 _digest_locks: dict[tuple, threading.Lock] = {}
@@ -540,11 +541,11 @@ def history(vin: str) -> dict[str, Any]:
 _refresh_state = {"running": False, "last_result": None, "last_error": None}
 
 
-def _run_refresh(include_new: bool = False):
+def _run_refresh(include_new: bool = False, scope: Optional[str] = None):
     try:
         csdb.init(DB_PATH)
         with csdb.connect(DB_PATH) as conn:
-            stats = fetch.refresh(conn, include_new=include_new)
+            stats = fetch.refresh(conn, include_new=include_new, scope=scope)
             enrich.enrich_missing(conn)
         _refresh_state["last_result"] = {
             **stats, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
@@ -557,21 +558,23 @@ def _run_refresh(include_new: bool = False):
 
 @app.post("/api/refresh")
 def start_refresh(body: RefreshBody) -> Any:
-    # Deliberate friction: a refresh spends ~20 of the month's Marketcheck
+    # Deliberate friction: a refresh spends ~28 of the month's Marketcheck
     # calls, so it asks Ben to TYPE the password even though Access already let
     # him through. Fails CLOSED — if no password is configured the endpoint
     # refuses rather than becoming a one-click spend, so clearing APP_PASSWORD
-    # from SSM can't silently remove the guard. The scheduled refresh is
-    # unaffected: the timer runs the CLI directly, not this endpoint.
+    # from SSM can't silently remove the guard. (The CLI, run by hand in the
+    # container, bypasses it.)
     if not REFRESH_PASSWORD:
         return Response(status_code=503,
                         content="no refresh password configured — refresh disabled")
     if not secrets.compare_digest(body.password, REFRESH_PASSWORD):
         return Response(status_code=403, content="password required to refresh")
+    if body.scope not in (None, "camry-prius"):
+        return Response(status_code=422, content="unknown refresh scope")
     if _refresh_state["running"]:
         return {"started": False, "reason": "already running"}
     _refresh_state["running"] = True
-    threading.Thread(target=_run_refresh, args=(body.include_new,), daemon=True).start()
+    threading.Thread(target=_run_refresh, args=(body.include_new, body.scope), daemon=True).start()
     return {"started": True}
 
 

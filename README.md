@@ -255,7 +255,11 @@ locally (Toyota 534, Camry 424). Any query that exceeds the cap is split along
 facets — make, then model, then year — using the counts Marketcheck returns
 on the first page, so a split costs exactly one extra call. Delisting
 (`active=0`) is judged only for the conditions actually swept in that pass.
-The host timer runs the plain `refresh`, so it never touches new cars.
+There is no timer: every refresh is manual (the UI button or the CLI).
+`refresh --camry-prius` (the UI's "used Camry + Prius only", ~7 calls) runs
+two used sweeps instead — Camry/Prius hybrids by model name, and every Toyota
+sedan/hatchback plug-in by powertrain, so the plug-in Prius is caught under any
+of its names — and delists only cars those two sweeps cover.
 
 ## Private sellers
 
@@ -277,11 +281,13 @@ queried by body type (~280 cars locally) plus the Niro and the HEV/PHEV cars
 
 ## Budget
 
-Every Marketcheck call is recorded in the `api_calls` table; a scheduled
-refresh (used + private) is ~20 calls, one that includes new is ~46, and a
-refresh refuses to start past `CAR_SEARCH_BUDGET` (default 450/mo of the
-500-call cap). The every-2-day timer alone is ~300/mo, leaving ~5 manual
-new-car sweeps of headroom. The UI shows the month's spend.
+Every Marketcheck call is recorded in the `api_calls` table; a used refresh
+(used + certified + private) is ~28 calls since used hybrids passed 500 rows
+and split by make (Oct 2026), one that includes new is ~67, a Camry + Prius
+refresh ~7, and a refresh refuses to start past `CAR_SEARCH_BUDGET` (default
+450/mo of the 500-call cap). The every-2-day timer that used to run cost
+~400/mo on its own and was removed; refreshes are manual. The UI shows the
+month's spend.
 
 ## Run locally
 
@@ -294,8 +300,8 @@ MARKETCHECK_API_KEY=... CAR_SEARCH_DB=./dev.db PYTHONPATH=src \
 
 First data: `MARKETCHECK_API_KEY=... CAR_SEARCH_DB=./dev.db PYTHONPATH=src python -m car_search.cli refresh`
 
-Production is one container (`Dockerfile.web`); a host systemd timer runs the
-refresh every 2 days via `docker compose exec`. Deployed as
+Production is one container (`Dockerfile.web`); refreshes are manual, from the
+UI or `docker compose exec car-search car-search refresh`. Deployed as
 `cars.benkoester.com` (see ec2-apps).
 
 ## Auth
@@ -308,5 +314,5 @@ the only way in.
 `APP_PASSWORD` is still provisioned, but now guards exactly one thing:
 confirming a refresh. Being past Access proves identity, not intent to spend
 ~15 Marketcheck calls. That check **fails closed** — with no password
-configured the endpoint returns 503 rather than becoming one-click. The
-scheduled refresh is unaffected (the timer runs the CLI, not the endpoint).
+configured the endpoint returns 503 rather than becoming one-click. The CLI,
+run by hand in the container, bypasses it.

@@ -11,7 +11,7 @@ Hybrid/PHEV used-car tracker (FastAPI + SQLite in `web/` and `src/car_search/`, 
 - Deploy after pushing: `../ec2-apps/scripts/deploy.sh car-search` (pulls, rebuilds the compose service, checks `/healthz`, tails logs).
 - Query the live database or API: write a small Python file and run `../ec2-apps/scripts/host.sh --file probe.py --python car-search` — it executes inside the container with `/data/car_search.db` mounted. Use `fetch._get(conn, params, base=...)` for metered Marketcheck calls so they land in the ledger.
 - Logs: `../ec2-apps/scripts/host.sh 'cd /data/apps/config && docker compose logs --tail 50 car-search'`.
-- Timers in ec2-apps: `car-search-refresh` (every other day, used + private sweeps), `car-search-backup`, `car-search-research` (Claude Code worker every 2 min: dossiers and shortlist rankings).
+- No refresh timer (removed Oct 2026, Ben's call: it wasted Marketcheck calls) — refreshes are manual only; don't add one back. Timers in ec2-apps: `car-search-backup`, `car-search-research` (Claude Code worker every 2 min: dossiers and shortlist rankings).
 
 ## Don't
 - Don't add scheduled new-car sweeps (manual only, Ben's rule) or change `MONTHLY_BUDGET`.

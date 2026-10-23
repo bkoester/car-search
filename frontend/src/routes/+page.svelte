@@ -211,7 +211,10 @@
   let refreshNote = $state('');
   let askPw = $state(false);
   let refreshPw = $state('');
-  let refreshNew = $state(false); // new-car sweep is opt-in: ~26 extra calls
+  // What a refresh sweeps (calls measured Oct 2026): 'used' = used + certified +
+  // private (~28), 'new' adds new cars (~67), 'camry-prius' = used Camry/Prius
+  // hybrids + Toyota plug-ins only (~7).
+  let refreshKind = $state<'used' | 'new' | 'camry-prius'>('camry-prius');
 
   const fmt = (n: number | null | undefined) => (n == null ? '—' : n.toLocaleString());
   // "3 days ago" / "5 hours ago" / "just now", and a short local timestamp
@@ -313,9 +316,9 @@
     refreshing = true;
     refreshNote = 'refreshing…';
     try {
-      const res = await api.startRefresh(refreshPw, refreshNew);
+      const res = await api.startRefresh(refreshPw, refreshKind === 'new', refreshKind === 'camry-prius' ? 'camry-prius' : null);
       refreshPw = '';
-      refreshNew = false;
+      refreshKind = 'camry-prius';
       if (res.started === false) {
         refreshing = false;
         refreshNote = res.reason;
@@ -453,15 +456,17 @@
       <form class="pw-form" onsubmit={(e) => { e.preventDefault(); runRefresh(); }}>
         <!-- svelte-ignore a11y_autofocus -->
         <input type="password" placeholder="password to confirm" bind:value={refreshPw} autofocus />
-        <label class="chk" title="also sweep new cars — about 26 extra marketcheck calls">
-          <input type="checkbox" bind:checked={refreshNew} /> + new cars
-        </label>
+        <select bind:value={refreshKind} title="what to sweep — each option's marketcheck call cost">
+          <option value="camry-prius">used Camry + Prius only (~7 calls)</option>
+          <option value="used">all used + certified + private (~28)</option>
+          <option value="new">all used + new cars (~67)</option>
+        </select>
         <button class="btn" type="submit">go</button>
         <button class="btn" type="button" onclick={() => { askPw = false; refreshPw = ''; }}>cancel</button>
       </form>
     {:else}
       <button class="btn" onclick={() => (askPw = true)} disabled={refreshing}
-        title="spends ~13 marketcheck calls (~40 with new cars); asks for the password again">
+        title="pick what to sweep (~7 to ~67 marketcheck calls); asks for the password again">
         {refreshing ? '⟳ refreshing…' : '⟳ refresh data'}
       </button>
     {/if}
@@ -470,7 +475,7 @@
 <p class="subtitle">new, certified &amp; used hybrid / plug-in sedans · 100 mi of Ann Arbor · marketcheck + NHTSA + EPA</p>
 {#if stats}
   <p class="refreshed">
-    <span title="the every-2-day timer and the plain refresh button: used + certified only">
+    <span title="the last refresh of any kind (there is no timer; refreshes are manual)">
       last refresh <b>{stats.last_refresh?.finished_at ? ago(String(stats.last_refresh.finished_at)) : 'never'}</b>{stats.last_refresh?.finished_at ? ` (${when(String(stats.last_refresh.finished_at))})` : ''}
     </span>
     ·
@@ -1026,7 +1031,6 @@
   .sl-md { max-width: 820px; }
   .sl-prefs-used pre { white-space: pre-wrap; font-size: 11px; }
   .pw-form { display: flex; gap: 6px; align-items: center; }
-  .pw-form .chk { display: flex; gap: 4px; align-items: center; font-size: 11px; color: var(--muted); white-space: nowrap; cursor: pointer; }
   .pw-form input {
     background: var(--panel); border: 1px solid var(--amber); color: var(--text);
     border-radius: var(--radius-sm); padding: 6px 8px; font-size: 12px; width: 170px;

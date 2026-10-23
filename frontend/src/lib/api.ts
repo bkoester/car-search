@@ -278,11 +278,11 @@ export const api = {
 	vinHistory: (vin: string) =>
 		get<{ vin: string; cached: boolean; stints: HistoryStint[] }>(`/vin-history/${vin}`),
 	history: (vin: string) => get<{ history: { seen_at: string; price: number }[] }>(`/history/${vin}`),
-	startRefresh: async (password: string, includeNew = false) => {
+	startRefresh: async (password: string, includeNew = false, scope: 'camry-prius' | null = null) => {
 		const r = await fetch(`${BASE}/refresh`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ password, include_new: includeNew })
+			body: JSON.stringify({ password, include_new: includeNew, scope })
 		});
 		if (r.status === 403) throw new Error('wrong-password');
 		return r.json();

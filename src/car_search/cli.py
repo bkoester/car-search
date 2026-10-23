@@ -1,9 +1,10 @@
 """Entrypoint: `python -m car_search.cli refresh` — one fetch + enrich pass.
 
 `refresh --new` also sweeps new cars (~26 extra Marketcheck calls); without
-the flag only used/certified are refreshed. The host timer never passes it.
-Private-seller ads (~7 calls) ride along with every refresh; `--no-private`
-skips them.
+the flag only used/certified are refreshed. There is no timer; refreshes are
+manual. Private-seller ads (~7 calls) ride along with every refresh;
+`--no-private` skips them. `refresh --camry-prius` sweeps only used Camry and
+Prius hybrids plus Toyota plug-ins (~7 calls) and delists only those.
 `refresh` also re-reads the NHTSA bulletin files when they are older than
 CAR_SEARCH_TSB_DAYS (free, keyless); `bulletins` forces that alone. NHTSA
 complaint digests are NOT part of refresh — they are made on demand from the
@@ -22,6 +23,7 @@ def main():
     args = sys.argv[1:]
     include_new = "--new" in args
     include_private = "--no-private" not in args
+    scope = "camry-prius" if "--camry-prius" in args else None
     args = [a for a in args if not a.startswith("--")]
     cmd = args[0] if args else "refresh"
     db.init()
@@ -29,7 +31,7 @@ def main():
         if cmd == "refresh":
             try:
                 stats = fetch.refresh(conn, include_new=include_new,
-                                      include_private=include_private)
+                                      include_private=include_private, scope=scope)
             except fetch.BudgetExceeded as e:
                 print(f"SKIPPED: {e}")
                 return
@@ -39,7 +41,8 @@ def main():
                   f"{stats['price_drops']} price drops, {stats['calls']} calls "
                   f"({spent} used this month), {enriched} model-years enriched, "
                   f"new-car sweep {'ran' if stats['new_swept'] else 'skipped'}, "
-                  f"private sellers {stats['private'] if stats['private_swept'] else 'skipped'}")
+                  f"private sellers {stats['private'] if stats['private_swept'] else 'skipped'}"
+                  f"{', Camry + Prius only' if stats['scope'] else ''}")
             for sp in stats.get("splits", []):
                 print(f"SPLIT: {sp}")
             for w in stats.get("warnings", []):

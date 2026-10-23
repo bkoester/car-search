@@ -28,7 +28,10 @@ and refuses to page past row 500 — any query matching more is split along
 facets (make -> model -> year) by _sweep until each piece fits. Every request
 is written to api_calls, and a refresh aborts up front if the month's spend
 would exceed MONTHLY_BUDGET. Measured 2026-09-08: used ~13 calls, new ~26;
-2026-09-28: private ~7. The every-other-day timer runs used + private
+2026-09-28: private ~7; 2026-10: used grew past 500 rows and splits by make,
+~28 calls for used + private. There is no timer: every refresh is manual
+(UI button or CLI), and `scope="camry-prius"` refreshes only used Camry +
+Prius hybrids and Toyota plug-ins (~7 calls).
 (~300/month); new is manual.
 """
 from __future__ import annotations
@@ -65,6 +68,10 @@ BODY_TYPES = "Sedan,Hatchback,Wagon"
 # gets its own small query rather than widening BODY_TYPES to all SUVs (which
 # would drag in RAV4/CR-V/Escape and triple the call count).
 EXTRA_MODELS = ["Niro"]
+# The narrow refresh (scope="camry-prius"): used Camry/Prius hybrids by model
+# name, plus every Toyota sedan/hatchback plug-in by powertrain, so the plug-in
+# Prius is caught under any of its names (Plug-In, Prime, Plug-in Hybrid).
+CAMRY_PRIUS_HEV_MODELS = ["Camry", "Camry Hybrid", "Prius", "Prius c"]
 # Source domains that deliver/sell online rather than lot-only. Tags the
 # listing seller_type so the UI can distinguish "drive there" from "delivered".
 ONLINE_DOMAINS = {"carvana.com", "driveway.com", "vroom.com", "shift.com",
@@ -280,11 +287,18 @@ def _upsert(conn, row: dict, seller_type: str, now: str) -> tuple[bool, bool]:
     return False, dropped
 
 
-def refresh(conn, include_new: bool = False, include_private: bool = True) -> dict:
+def refresh(conn, include_new: bool = False, include_private: bool = True,
+            scope: str | None = None) -> dict:
     """One pass over the feed. The used sweep (which carries certified) always
     runs; the new-car sweep (~26 extra calls) only when include_new is True.
     There is deliberately no schedule for it — Ben triggers it by hand.
-    The private-seller sweep (~7 calls) runs unless include_private is False."""
+    The private-seller sweep (~7 calls) runs unless include_private is False.
+    scope="camry-prius" replaces all of that with two used sweeps (Camry/Prius
+    hybrids, Toyota plug-ins) and delists only cars those sweeps cover."""
+    if scope not in (None, "camry-prius"):
+        raise ValueError(f"unknown refresh scope {scope!r}")
+    if scope:
+        include_new, include_private = False, False
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     calls_before = db.calls_this_month(conn)
     seen_vins, new_n, drop_n = set(), 0, 0
@@ -302,6 +316,13 @@ def refresh(conn, include_new: bool = False, include_private: bool = True) -> di
         ] + [
             (f"{ct}-niro", {"car_type": ct, "zip": HOME_ZIP, "radius": RADIUS_MI,
                             "powertrain_type": POWERTRAINS, "model": ",".join(EXTRA_MODELS)}),
+        ]
+    if scope == "camry-prius":
+        base = {"car_type": "used", "zip": HOME_ZIP, "radius": RADIUS_MI,
+                "make": "Toyota", "body_type": BODY_TYPES}
+        sweeps = [
+            ("used-camry-prius", dict(base, powertrain_type="HEV", model=",".join(CAMRY_PRIUS_HEV_MODELS))),
+            ("used-toyota-phev", dict(base, powertrain_type="PHEV")),
         ]
     # Private sellers go LAST so a VIN a dealer also lists stays the dealer's.
     # No powertrain_type here: the FSBO endpoint ignores it (filtered below).
@@ -360,10 +381,16 @@ def refresh(conn, include_new: bool = False, include_private: bool = True) -> di
     if seen_vins and swept:
         qmarks = ",".join("?" * len(seen_vins))
         cmarks = ",".join("?" * len(swept))
+        # A narrow refresh judges only the cars its sweeps could have returned.
+        only, only_args = "", []
+        if scope == "camry-prius":
+            only = (f" AND make='Toyota' AND (powertrain='PHEV' OR (powertrain='HEV' AND model IN "
+                    f"({','.join('?' * len(CAMRY_PRIUS_HEV_MODELS))})))")
+            only_args = CAMRY_PRIUS_HEV_MODELS
         conn.execute(
             f"UPDATE listings SET active=0 WHERE active=1 AND condition IN ({cmarks}) "
-            f"AND COALESCE(seller_type,'dealer') != 'private' AND vin NOT IN ({qmarks})",
-            list(swept) + list(seen_vins))
+            f"AND COALESCE(seller_type,'dealer') != 'private'{only} AND vin NOT IN ({qmarks})",
+            list(swept) + only_args + list(seen_vins))
     drop_phantoms(conn)
     # Private ads are judged only by the private sweep, and only if it ran clean.
     if private_vins and "private" not in failed_types:
@@ -371,14 +398,14 @@ def refresh(conn, include_new: bool = False, include_private: bool = True) -> di
             f"UPDATE listings SET active=0 WHERE active=1 AND seller_type='private' "
             f"AND vin NOT IN ({','.join('?' * len(private_vins))})", list(private_vins))
     calls = db.calls_this_month(conn) - calls_before
-    note = "; ".join(errors + warnings) or None
+    note = "; ".join((["Camry + Prius only"] if scope else []) + errors + warnings) or None
     conn.execute("INSERT INTO refreshes VALUES (?,?,?,?,?,?,?)",
                  (now, datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                   len(seen_vins) + len(private_vins), new_n, drop_n, calls, note))
     return {"seen": len(seen_vins) + len(private_vins), "private": len(private_vins),
             "private_swept": include_private, "new": new_n, "price_drops": drop_n,
             "calls": calls, "errors": errors, "warnings": warnings,
-            "splits": splits, "new_swept": include_new}
+            "splits": splits, "new_swept": include_new, "scope": scope}
 
 
 def drop_phantoms(conn) -> int:
