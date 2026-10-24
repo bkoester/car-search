@@ -122,6 +122,11 @@
     const m = await api.setMark(x.vin, { ruled_out: !x.ruled_out });
     x.ruled_out = m.ruled_out;
   }
+  async function toggleRental(x: { vin: string; rental: number }, ev: Event) {
+    ev.stopPropagation();
+    const m = await api.setMark(x.vin, { rental: !x.rental });
+    x.rental = m.rental;
+  }
   async function toggleStar(l: Listing, ev: Event) {
     ev.stopPropagation();
     const m = await api.setMark(l.vin, { starred: !l.starred });
@@ -566,6 +571,7 @@
           <th onclick={() => sortBy('miles')}>miles</th>
           <th onclick={() => sortBy('powertrain')}>pt</th>
           <th onclick={() => sortBy('condition')}>cond</th>
+          <th onclick={() => sortBy('rental')} title="ex-rental (checked by hand)">rent</th>
           <th onclick={() => sortBy('epa_combined_mpg')}>mpg</th>
           <th>ev rng</th>
           <th onclick={() => sortBy('stars')}>nhtsa</th>
@@ -589,6 +595,7 @@
             <td>{fmt(l.miles)}</td>
             <td><span class="pt {l.powertrain}">{l.powertrain}</span></td>
             <td><span class="cond {l.condition}">{l.condition === 'certified' ? 'cpo' : (l.condition ?? '—')}</span></td>
+            <td class="rent" onclick={(e) => toggleRental(l, e)} title={l.rental ? 'ex-rental — click to clear' : 'mark as an ex-rental'}>{l.rental ? '☑' : '☐'}</td>
             <td>{l.epa_combined_mpg ?? '—'}</td>
             <td title={chargeStr(l)}>{l.epa_electric_range ? l.epa_electric_range + ' mi' : '—'}{#if l.epa_charge240}<span class="muted charge">&nbsp;· {l.epa_charge240} h</span>{/if}</td>
             <td class="stars">{l.nhtsa_overall ? '★'.repeat(Number(l.nhtsa_overall)) : '—'}</td>
@@ -600,7 +607,7 @@
           </tr>
           {#if expanded === l.vin}
             <tr class="detail">
-              <td colspan="17">
+              <td colspan="18">
                 <div class="detail-grid">
                   {#if l.photo_url}<img src={l.photo_url} alt="{l.year} {l.make} {l.model}" />{/if}
                   <div>
@@ -885,7 +892,7 @@
     <table>
       <thead>
         <tr>
-          <th>★</th><th title="in the shortlist to be ranked">cmp</th><th title="ruled out">⛔</th><th>gone</th><th title="the seller's days-on-market figure at our last sighting">dom</th><th title="days between first and last sighting by this app">tracked</th><th>yr</th><th>model</th><th>trim</th><th>final price</th><th>first price</th><th>miles</th><th>pt</th><th>cond</th><th>dist</th><th>dealer</th>
+          <th>★</th><th title="in the shortlist to be ranked">cmp</th><th title="ruled out">⛔</th><th>gone</th><th title="the seller's days-on-market figure at our last sighting">dom</th><th title="days between first and last sighting by this app">tracked</th><th>yr</th><th>model</th><th>trim</th><th>final price</th><th>first price</th><th>miles</th><th>pt</th><th>cond</th><th title="ex-rental (checked by hand)">rent</th><th>dist</th><th>dealer</th>
         </tr>
       </thead>
       <tbody>
@@ -905,6 +912,7 @@
             <td>{fmt(r.miles)}</td>
             <td><span class="pt {r.powertrain}">{r.powertrain}</span></td>
             <td><span class="cond {r.condition}">{r.condition === 'certified' ? 'cpo' : (r.condition ?? '—')}</span></td>
+            <td class="rent" onclick={(e) => toggleRental(r, e)} title={r.rental ? 'ex-rental — click to clear' : 'mark as an ex-rental'}>{r.rental ? '☑' : '☐'}</td>
             <td>{r.distance_mi != null ? Math.round(r.distance_mi) + ' mi' : '—'}</td>
             <td class="muted dealer">{#if isPrivate(r)}<span class="cond private">private</span> {r.dealer_city} · {r.source}{:else}{r.dealer_name} · {r.dealer_city}{/if}{#if r.note} · <span title={r.note}>📝</span>{/if}{#if r.listing_url} · <a href={r.listing_url} target="_blank" rel="noopener">↗</a>{/if}</td>
           </tr>
@@ -1114,11 +1122,13 @@
   tr.starred td.star { color: var(--amber); }
   td.cmp { cursor: pointer; color: var(--muted); font-size: 14px; padding-left: 2px; padding-right: 2px; }
   td.cmp:hover { color: var(--text); }
+  td.rent { cursor: pointer; color: var(--muted); font-size: 14px; }
+  td.rent:hover { color: var(--text); }
   /* ⛔ is faint until used; a ruled-out row is struck through and dimmed */
   td.rule { cursor: pointer; font-size: 12px; padding-left: 2px; padding-right: 2px; opacity: 0.18; filter: grayscale(1); }
   td.rule:hover { opacity: 0.6; }
   tr.ruled-out td.rule { opacity: 1; filter: none; }
-  tr.ruled-out td:not(.star):not(.cmp):not(.rule) { text-decoration: line-through; text-decoration-color: var(--red, #d95926); opacity: 0.45; }
+  tr.ruled-out td:not(.star):not(.cmp):not(.rule):not(.rent) { text-decoration: line-through; text-decoration-color: var(--red, #d95926); opacity: 0.45; }
   .link-btn { background: none; border: 0; color: var(--cyan); font-family: inherit; font-size: 12px; cursor: pointer; padding: 0; }
   .link-btn:disabled { opacity: 0.5; cursor: default; }
   .link-btn.x { color: var(--muted); margin-right: 4px; }

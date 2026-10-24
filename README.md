@@ -162,6 +162,7 @@ note saved on blur. The `marks` table holds all of it per VIN; the "viewed" and
 "not yet viewed" filters use it. No password — nothing is spent. The ⛔
 column rules a car out (`marks.ruled_out`): the row stays, struck through, in
 the list and gone tables; "hide ruled out" and "⛔ ruled out" filter on it.
+The "rent" box (between cond and mpg) flags an ex-rental by hand (`marks.rental`).
 
 ## Research dossier (Claude Code on the host)
 

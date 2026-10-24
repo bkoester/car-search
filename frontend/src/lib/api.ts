@@ -46,13 +46,14 @@ export interface Listing {
 	starred: number;        // Ben's star (marks table)
 	compare: number;        // in the shortlist to be ranked
 	ruled_out: number;      // looked at and rejected (struck through)
+	rental: number;         // ex-rental, flagged by hand
 	note: string | null;
 	view_count: number;
 	last_viewed: string | null;
 }
 
 export interface Mark {
-	vin: string; starred: number; compare: number; ruled_out: number; note: string | null; view_count: number;
+	vin: string; starred: number; compare: number; ruled_out: number; rental: number; note: string | null; view_count: number;
 	first_viewed: string | null; last_viewed: string | null; updated_at: string;
 }
 
@@ -109,7 +110,7 @@ export interface Removed {
 	dealer_name: string | null; dealer_city: string | null; distance_mi: number | null; listing_url: string | null;
 	seller_type: string | null; source: string | null;
 	first_seen: string; last_seen: string; dom: number | null; days_tracked: number;
-	first_price: number | null; price_points: number; starred: number; compare: number; ruled_out: number; note: string | null; view_count: number;
+	first_price: number | null; price_points: number; starred: number; compare: number; ruled_out: number; rental: number; note: string | null; view_count: number;
 }
 
 /** IIHS-HLDI insurance losses for a model, % vs the all-vehicle average — see hldi.py. */
@@ -223,7 +224,7 @@ export const api = {
 		if (!r.ok) throw new Error(`${r.status}`);
 		return r.json() as Promise<Hldi>;
 	},
-	setMark: async (vin: string, body: { starred?: boolean; compare?: boolean; ruled_out?: boolean; note?: string }) => {
+	setMark: async (vin: string, body: { starred?: boolean; compare?: boolean; ruled_out?: boolean; rental?: boolean; note?: string }) => {
 		const r = await fetch(`${BASE}/marks/${vin}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 		if (!r.ok) throw new Error(`${r.status}`);
 		return r.json() as Promise<Mark>;

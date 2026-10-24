@@ -151,7 +151,7 @@ def listings(
                   AND b.model_key=UPPER(SUBSTR(l.model, 1, INSTR(l.model || ' ', ' ') - 1))
                   AND (b.year=l.year OR b.year IS NULL)
                   AND (b.coolant_loop OR b.hv_battery OR b.warranty)) AS tsb_flagged,
-               COALESCE(m.starred, 0) AS starred, COALESCE(m.compare, 0) AS compare, COALESCE(m.ruled_out, 0) AS ruled_out, m.note, COALESCE(m.view_count, 0) AS view_count, m.last_viewed
+               COALESCE(m.starred, 0) AS starred, COALESCE(m.compare, 0) AS compare, COALESCE(m.ruled_out, 0) AS ruled_out, COALESCE(m.rental, 0) AS rental, m.note, COALESCE(m.view_count, 0) AS view_count, m.last_viewed
         FROM listings l
         LEFT JOIN marks m ON m.vin = l.vin
         LEFT JOIN ratings r ON r.year=l.year AND r.make=l.make AND r.model=l.model
@@ -243,6 +243,7 @@ class MarkBody(BaseModel):
     starred: Optional[bool] = None
     compare: Optional[bool] = None   # in the shortlist to be ranked
     ruled_out: Optional[bool] = None # looked at and rejected
+    rental: Optional[bool] = None    # ex-rental, flagged by hand
     note: Optional[str] = None
 
 
@@ -261,6 +262,8 @@ def set_mark(vin: str, body: MarkBody) -> dict[str, Any]:
             conn.execute("UPDATE marks SET compare=?, updated_at=? WHERE vin=?", (int(body.compare), now, vin))
         if body.ruled_out is not None:
             conn.execute("UPDATE marks SET ruled_out=?, updated_at=? WHERE vin=?", (int(body.ruled_out), now, vin))
+        if body.rental is not None:
+            conn.execute("UPDATE marks SET rental=?, updated_at=? WHERE vin=?", (int(body.rental), now, vin))
         if body.note is not None:
             conn.execute("UPDATE marks SET note=?, updated_at=? WHERE vin=?", (body.note.strip() or None, now, vin))
         conn.commit()
@@ -416,7 +419,7 @@ def removed(
                CAST(julianday(l.last_seen) - julianday(l.first_seen) AS INTEGER) AS days_tracked,
                (SELECT price FROM price_history p WHERE p.vin=l.vin ORDER BY seen_at LIMIT 1) AS first_price,
                (SELECT COUNT(*) FROM price_history p WHERE p.vin=l.vin) AS price_points,
-               COALESCE(m.starred, 0) AS starred, COALESCE(m.compare, 0) AS compare, COALESCE(m.ruled_out, 0) AS ruled_out, m.note, COALESCE(m.view_count, 0) AS view_count
+               COALESCE(m.starred, 0) AS starred, COALESCE(m.compare, 0) AS compare, COALESCE(m.ruled_out, 0) AS ruled_out, COALESCE(m.rental, 0) AS rental, m.note, COALESCE(m.view_count, 0) AS view_count
         FROM listings l LEFT JOIN marks m ON m.vin = l.vin
         WHERE {' AND '.join(where)}
         ORDER BY l.last_seen DESC LIMIT 1000"""

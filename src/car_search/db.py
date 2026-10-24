@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS marks (           -- Ben's stars, notes and view hist
     starred INTEGER NOT NULL DEFAULT 0,
     compare INTEGER NOT NULL DEFAULT 0,   -- in the shortlist to be ranked (see shortlist.py)
     ruled_out INTEGER NOT NULL DEFAULT 0, -- looked at and rejected (struck through in the list)
+    rental INTEGER NOT NULL DEFAULT 0,    -- Ben's flag: ex-rental (checked by hand)
     note TEXT,
     view_count INTEGER NOT NULL DEFAULT 0,
     first_viewed TEXT, last_viewed TEXT,
@@ -240,6 +241,8 @@ def init(path: str | None = None):
             conn.execute("ALTER TABLE marks ADD COLUMN compare INTEGER NOT NULL DEFAULT 0")
         if "ruled_out" not in m_have:
             conn.execute("ALTER TABLE marks ADD COLUMN ruled_out INTEGER NOT NULL DEFAULT 0")
+        if "rental" not in m_have:
+            conn.execute("ALTER TABLE marks ADD COLUMN rental INTEGER NOT NULL DEFAULT 0")
         vh_have = {r[1] for r in conn.execute("PRAGMA table_info(vin_history)")}
         for col in ("raw", "first_fetched_at"):
             if col not in vh_have:
