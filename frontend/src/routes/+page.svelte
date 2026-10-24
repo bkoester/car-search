@@ -595,7 +595,7 @@
             <td>{fmt(l.miles)}</td>
             <td><span class="pt {l.powertrain}">{l.powertrain}</span></td>
             <td><span class="cond {l.condition}">{l.condition === 'certified' ? 'cpo' : (l.condition ?? '—')}</span></td>
-            <td class="rent" onclick={(e) => toggleRental(l, e)} title={l.rental ? 'ex-rental — click to clear' : 'mark as an ex-rental'}>{l.rental ? '☑' : '☐'}</td>
+            <td class="rent" onclick={(e) => toggleRental(l, e)} title={l.rental ? 'ex-rental — click to clear' : 'mark as an ex-rental'}><span class="rentbox" class:on={!!l.rental}></span></td>
             <td>{l.epa_combined_mpg ?? '—'}</td>
             <td title={chargeStr(l)}>{l.epa_electric_range ? l.epa_electric_range + ' mi' : '—'}{#if l.epa_charge240}<span class="muted charge">&nbsp;· {l.epa_charge240} h</span>{/if}</td>
             <td class="stars">{l.nhtsa_overall ? '★'.repeat(Number(l.nhtsa_overall)) : '—'}</td>
@@ -912,7 +912,7 @@
             <td>{fmt(r.miles)}</td>
             <td><span class="pt {r.powertrain}">{r.powertrain}</span></td>
             <td><span class="cond {r.condition}">{r.condition === 'certified' ? 'cpo' : (r.condition ?? '—')}</span></td>
-            <td class="rent" onclick={(e) => toggleRental(r, e)} title={r.rental ? 'ex-rental — click to clear' : 'mark as an ex-rental'}>{r.rental ? '☑' : '☐'}</td>
+            <td class="rent" onclick={(e) => toggleRental(r, e)} title={r.rental ? 'ex-rental — click to clear' : 'mark as an ex-rental'}><span class="rentbox" class:on={!!r.rental}></span></td>
             <td>{r.distance_mi != null ? Math.round(r.distance_mi) + ' mi' : '—'}</td>
             <td class="muted dealer">{#if isPrivate(r)}<span class="cond private">private</span> {r.dealer_city} · {r.source}{:else}{r.dealer_name} · {r.dealer_city}{/if}{#if r.note} · <span title={r.note}>📝</span>{/if}{#if r.listing_url} · <a href={r.listing_url} target="_blank" rel="noopener">↗</a>{/if}</td>
           </tr>
@@ -1122,8 +1122,11 @@
   tr.starred td.star { color: var(--amber); }
   td.cmp { cursor: pointer; color: var(--muted); font-size: 14px; padding-left: 2px; padding-right: 2px; }
   td.cmp:hover { color: var(--text); }
-  td.rent { cursor: pointer; color: var(--muted); font-size: 14px; }
-  td.rent:hover { color: var(--text); }
+  /* rent: an empty box, filled solid yellow when flagged as an ex-rental */
+  td.rent { cursor: pointer; text-align: center; }
+  .rentbox { display: inline-block; width: 11px; height: 11px; border: 1.5px solid var(--muted); border-radius: 2px; vertical-align: middle; }
+  td.rent:hover .rentbox { border-color: var(--text); }
+  .rentbox.on { background: var(--amber); border-color: var(--amber); }
   /* ⛔ is faint until used; a ruled-out row is struck through and dimmed */
   td.rule { cursor: pointer; font-size: 12px; padding-left: 2px; padding-right: 2px; opacity: 0.18; filter: grayscale(1); }
   td.rule:hover { opacity: 0.6; }
