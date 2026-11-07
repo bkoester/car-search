@@ -1,5 +1,7 @@
 # car-search
 
+> **Archived 2026-11-07** — off the host and off cars.benkoester.com. See [ARCHIVED.md](ARCHIVED.md) for what was kept and how to bring it back.
+
 Tracker for new, certified and used hybrid (HEV) and plug-in hybrid (PHEV)
 sedan-class cars within 100 miles of Ann Arbor. Pulls listings from the Marketcheck API, enriches each
 model-year with NHTSA safety ratings / complaint & recall counts and EPA fuel

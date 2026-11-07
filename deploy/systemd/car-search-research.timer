@@ -1,0 +1,10 @@
+[Unit]
+Description=car-search research worker every 2 minutes (exits immediately when the queue is empty)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=2min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

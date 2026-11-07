@@ -1,0 +1,38 @@
+  car-search:
+    build:
+      context: /data/apps/car-search
+      dockerfile: Dockerfile.web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8083:8080"   # localhost-only; cloudflared reaches it inside the docker network
+    volumes:
+      - /data/apps/car-search-data:/data
+    env_file:
+      - /data/apps/car-search-data/.auth.env         # APP_PASSWORD — confirms refreshes only;
+                                                    # page auth is Cloudflare Access at the edge
+      - /data/apps/car-search-data/.marketcheck.env  # MARKETCHECK_API_KEY
+      - /data/apps/car-search-data/.vinaudit.env     # VINAUDIT_KEY/USER/PASS (optional; empty file = title checks off)
+    environment:
+      - CAR_SEARCH_DB=/data/car_search.db
+    logging:
+      driver: awslogs
+      options:
+        awslogs-group: /docker-host/containers
+        awslogs-stream: car-search
+
+  car-search-tunnel:
+    image: cloudflare/cloudflared:2026.10.3
+    restart: unless-stopped
+    # --url: this tunnel was created with the local cloudflared CLI and has no
+    # remotely-managed ingress config, so route everything to the app directly.
+    command: tunnel --no-autoupdate run --url http://car-search:8080
+    env_file:
+      - /data/apps/car-search-data/.cloudflared.env
+    depends_on:
+      - car-search
+    logging:
+      driver: awslogs
+      options:
+        awslogs-group: /docker-host/containers
+        awslogs-stream: car-search-tunnel
+

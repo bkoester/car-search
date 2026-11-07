@@ -1,0 +1,13 @@
+[Unit]
+Description=car-search research worker (one queued model-year -> claude -p on ec2-user's subscription)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/data/apps/config
+Environment=CAR_SEARCH_RESEARCH_MODEL=sonnet
+ExecStart=/data/apps/config/scripts/car-search-research.sh
+# The script's own timeout on the claude call is 1500s; hard backstop here.
+TimeoutStartSec=1800

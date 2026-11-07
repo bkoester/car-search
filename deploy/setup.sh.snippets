@@ -1,0 +1,75 @@
+# Blocks removed from ec2-apps/setup.sh on 2026-11-07 (car-search archived).
+# Each block names where it sat; paste them back in the same places.
+
+# --- after the other mkdir -p /data/apps/*-data lines ---
+mkdir -p /data/apps/car-search-data
+
+# --- after the jobs cloudflared-token block ---
+# Fetch the car-search Cloudflare tunnel token (mirrors solar/journal/jobs).
+# Serves the explorer at cars.benkoester.com. Missing param => tunnel container
+# fails to start; the app stays reachable via SSM port-forward to 127.0.0.1:8083.
+CARS_CF_ENV="/data/apps/car-search-data/.cloudflared.env"
+CARS_CF_TOKEN=$(aws ssm get-parameter \
+  --name "/docker-host/cars-cloudflared-token" \
+  --with-decryption --query 'Parameter.Value' --output text \
+  --region "$REGION" 2>/dev/null || true)
+if [ -n "$CARS_CF_TOKEN" ] && [ "$CARS_CF_TOKEN" != "None" ]; then
+  printf 'TUNNEL_TOKEN=%s\n' "$CARS_CF_TOKEN" > "$CARS_CF_ENV"
+  chmod 600 "$CARS_CF_ENV"
+else
+  echo "WARN: /docker-host/cars-cloudflared-token not in SSM — car-search tunnel disabled"
+  rm -f "$CARS_CF_ENV"
+fi
+
+# Fetch the Marketcheck API key for car-search. Free tier, 500 calls/month —
+# the app enforces its own budget ledger below that. Missing param => the web
+# UI still serves existing data but every refresh fails loudly.
+CARS_MC_ENV="/data/apps/car-search-data/.marketcheck.env"
+CARS_MC_KEY=$(aws ssm get-parameter \
+  --name "/docker-host/car-search-marketcheck-key" \
+  --with-decryption --query 'Parameter.Value' --output text \
+  --region "$REGION" 2>/dev/null || true)
+if [ -n "$CARS_MC_KEY" ] && [ "$CARS_MC_KEY" != "None" ]; then
+  printf 'MARKETCHECK_API_KEY=%s\n' "$CARS_MC_KEY" > "$CARS_MC_ENV"
+else
+  echo "WARN: /docker-host/car-search-marketcheck-key not in SSM — car-search refresh disabled"
+  : > "$CARS_MC_ENV"
+fi
+chmod 600 "$CARS_MC_ENV"
+
+# VinAudit (NMVTIS title history) creds for car-search — optional. Their auth
+# is key+user+pass. Missing params => empty env file, the app hides the title
+# check UI (stats.vinaudit_configured=false) and the endpoint answers 501.
+CARS_VA_ENV="/data/apps/car-search-data/.vinaudit.env"
+VA_KEY=$(aws ssm get-parameter --name "/docker-host/car-search-vinaudit-key" \
+  --with-decryption --query 'Parameter.Value' --output text --region "$REGION" 2>/dev/null || true)
+VA_USER=$(aws ssm get-parameter --name "/docker-host/car-search-vinaudit-user" \
+  --with-decryption --query 'Parameter.Value' --output text --region "$REGION" 2>/dev/null || true)
+VA_PASS=$(aws ssm get-parameter --name "/docker-host/car-search-vinaudit-pass" \
+  --with-decryption --query 'Parameter.Value' --output text --region "$REGION" 2>/dev/null || true)
+if [ -n "$VA_KEY" ] && [ "$VA_KEY" != "None" ] && [ -n "$VA_USER" ] && [ "$VA_USER" != "None" ] \
+   && [ -n "$VA_PASS" ] && [ "$VA_PASS" != "None" ]; then
+  printf 'VINAUDIT_KEY=%s\nVINAUDIT_USER=%s\nVINAUDIT_PASS=%s\n' \
+    "$VA_KEY" "$VA_USER" "$VA_PASS" > "$CARS_VA_ENV"
+else
+  echo "INFO: car-search VinAudit creds not in SSM — NMVTIS title checks disabled"
+  : > "$CARS_VA_ENV"
+fi
+chmod 600 "$CARS_VA_ENV"
+
+# --- inside the app-shared-password block: add the car-search .auth.env alongside big-ten-jobs/solar ---
+  printf 'APP_PASSWORD=%s\n' "$APP_PASSWORD" > "/data/apps/car-search-data/.auth.env"
+  : > "/data/apps/car-search-data/.auth.env"
+# and append "/data/apps/car-search-data/.auth.env" to the chmod 600 line.
+
+# --- in the systemd install block ---
+  # No car-search refresh timer (removed Oct 2026): refreshes are manual only,
+  # from the UI, to spend Marketcheck's 500 calls/month deliberately.
+  sudo install -m 0644 "$SYSTEMD_SRC/car-search-backup.service"  "$SYSTEMD_DST/car-search-backup.service"
+  sudo install -m 0644 "$SYSTEMD_SRC/car-search-backup.timer"    "$SYSTEMD_DST/car-search-backup.timer"
+  sudo install -m 0644 "$SYSTEMD_SRC/car-search-research.service" "$SYSTEMD_DST/car-search-research.service"
+  sudo install -m 0644 "$SYSTEMD_SRC/car-search-research.timer"   "$SYSTEMD_DST/car-search-research.timer"
+
+# --- in the systemctl enable block ---
+  sudo systemctl enable --now car-search-backup.timer
+  sudo systemctl enable --now car-search-research.timer

@@ -1,5 +1,7 @@
 # car-search — working notes for Claude
 
+**Archived 2026-11-07.** Nothing below is live: the host no longer runs it and cars.benkoester.com is gone. `ARCHIVED.md` has the restore runbook; `deploy/` holds the ec2-apps glue verbatim.
+
 Hybrid/PHEV used-car tracker (FastAPI + SQLite in `web/` and `src/car_search/`, SvelteKit 5 front end in `frontend/`, adapter-static). Live at cars.benkoester.com behind Cloudflare Access; the README documents every feature — read the section you're touching.
 
 ## Run and test locally

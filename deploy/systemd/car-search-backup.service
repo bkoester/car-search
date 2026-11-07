@@ -1,0 +1,6 @@
+[Unit]
+Description=car-search DB backup to S3 (7 rolling day-of-week copies)
+
+[Service]
+Type=oneshot
+ExecStart=/data/apps/config/scripts/car-search-backup.sh

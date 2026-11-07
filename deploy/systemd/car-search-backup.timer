@@ -1,0 +1,14 @@
+[Unit]
+Description=car-search DB backup, end of each day
+
+[Timer]
+# 02:30 UTC (22:30 ET): an end-of-day snapshot, an hour before the ASG scales
+# the host down at 03:30 UTC. The old 09:20 UTC slot fell while the host was
+# off, so the backup never ran on its own (found 2026-09-19). Keep this inside
+# the 11:00 -> 03:30 UTC up-window. No Persistent=true: its stamp lives on the
+# ephemeral root of a host that is a fresh instance every morning, so it can
+# never catch up a missed run anyway.
+OnCalendar=*-*-* 02:30:00 UTC
+
+[Install]
+WantedBy=timers.target
