@@ -7,6 +7,9 @@ retired). This file is the way back.
 
 ## What was kept, where
 
+`<journal-bucket>` is the S3 bucket the journal app backs up to; its name is
+kept out of this repo.
+
 | what | where |
 |---|---|
 | Final SQLite snapshot (152 MB, quiescent online-backup copy; sha256 `683ee3d6…6fe`) | `s3://<journal-bucket>/car-search-archive/car_search_final_2026-11-07.db` |
@@ -36,7 +39,7 @@ every car-search line in ec2-apps (`apps.conf`, `docker-compose.yml`,
 | `apps.conf.line` | a line in `ec2-apps/apps.conf` |
 | `docker-compose.services.yml` | two services in `ec2-apps/docker-compose.yml` (`car-search`, `car-search-tunnel`) |
 | `setup.sh.snippets` | four blocks in `ec2-apps/setup.sh`; each is labelled with where it sat |
-| `systemd/*` | `ec2-apps/systemd/` (backup timer 02:30 UTC; research worker every 2 min) |
+| `systemd/*` | `ec2-apps/systemd/` (backup timer 02:30 UTC; research worker every 2 min); put the journal bucket's name in place of `<journal-bucket>` in `car-search-backup.service` |
 | `scripts/*` | `ec2-apps/scripts/` |
 | `deploy.sh.note` | the `port_for` case in `ec2-apps/scripts/deploy.sh` (port 8083) |
 

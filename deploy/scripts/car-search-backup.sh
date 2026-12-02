@@ -13,7 +13,7 @@
 set -euo pipefail
 
 DB="/data/apps/car-search-data/car_search.db"
-BUCKET="<journal-bucket>"
+BUCKET="${CAR_SEARCH_BACKUP_BUCKET:?set CAR_SEARCH_BACKUP_BUCKET to the journal bucket}"
 KEY="car-search-backups/car_search_$(date -u +%a).db"
 SNAP=$(mktemp /tmp/car_search_backup.XXXXXX.db)
 trap 'rm -f "$SNAP"' EXIT
